@@ -429,7 +429,15 @@ class OntarioGridStressedSensor(
 class OntarioOutageRiskBinarySensor(
     CoordinatorEntity[OntarioEnergyPricingCoordinator], BinarySensorEntity
 ):
-    """Binary sensor: ON when transmission outage risk is high."""
+    """Binary sensor: ON when IESO has flagged active transmission outage
+    constraints affecting the user's zone.
+
+    Uses IESO's own Transmission Facility Outage Limits assessment rather
+    than counting raw outage requests. Only **internal** (zonal) constraints
+    serving the user's zone trigger the sensor; intertie constraints
+    (provincial import/export) are reported as informational attributes but
+    do not alone trigger the zone-specific sensor.
+    """
 
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
@@ -447,21 +455,13 @@ class OntarioOutageRiskBinarySensor(
 
     @property
     def is_on(self) -> bool | None:
-        """Return True if outage risk is high."""
+        """Return True if IESO has active internal outage limits for the user's zone."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
-        if not data or not data.tx_outages:
+        if not data or not data.tx_limits:
             return None
-
-        total_capacity = data.tx_outages.get_total_capacity_impact()
-        active_outages = data.tx_outages.get_active_outages()
-        outage_count = len(active_outages)
-
-        is_high = (
-            total_capacity > DEFAULT_OUTAGE_CAPACITY_THRESHOLD
-            or outage_count > DEFAULT_OUTAGE_COUNT_THRESHOLD
-        )
-
-        return is_high
+        zone = self.coordinator.zone
+        zone_constraints = data.tx_limits.get_internal_for_zone(zone)
+        return len(zone_constraints) > 0
 
     @property
     def icon(self) -> str:
@@ -472,24 +472,36 @@ class OntarioOutageRiskBinarySensor(
 
     @property
     def extra_state_attributes(self) -> dict[str, object] | None:
-        """Return entity specific state attributes."""
+        """Return zone-specific outage-limit attributes."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
-        if not data or not data.tx_outages:
+        if not data or not data.tx_limits:
             return None
-        total_capacity = data.tx_outages.get_total_capacity_impact()
-        active_outages = data.tx_outages.get_active_outages()
-        outages_by_zone = {}
-        for outage in data.tx_outages.outages:
-            zone = outage.zone
-            outages_by_zone[zone] = outages_by_zone.get(zone, 0) + 1
+        zone = self.coordinator.zone
+        internal = data.tx_limits.get_internal_for_zone(zone)
+        intertie = data.tx_limits.get_intertie_limits()
         return {
-            "total_capacity_mw": round(total_capacity, 1),
-            "active_outage_count": len(active_outages),
-            "total_outage_count": len(data.tx_outages.outages),
-            "outages_by_zone": outages_by_zone,
-            "largest_outage_mw": round(
-                max((o.capacity_mw for o in data.tx_outages.outages), default=0.0), 1
-            ),
+            "zone": zone,
+            "internal_constraint_count": len(internal),
+            "internal_constraints": [
+                {
+                    "interface": c.interface_name,
+                    "limit_mw": round(c.operating_limit_mw, 0),
+                    "cause": c.comments,
+                    "start": c.start_date.isoformat(),
+                    "end": c.end_date.isoformat(),
+                }
+                for c in internal
+            ],
+            "intertie_constraint_count": len(intertie),
+            "intertie_constraints": [
+                {
+                    "interface": c.interface_name,
+                    "limit_mw": round(c.operating_limit_mw, 0),
+                    "cause": c.comments,
+                }
+                for c in intertie
+            ],
+            "total_active_limits": len(data.tx_limits.limits),
         }
 
 

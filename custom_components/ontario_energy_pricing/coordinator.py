@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, LOGGER, UPDATE_INTERVAL_LMP
+from .const import DOMAIN, LOGGER, UPDATE_INTERVAL_LMP, get_zone_from_location
 from .exceptions import IESOLMPError, IESOXMLParseError
 from .ieso_demand_zonal import IESODemandZonalClient, IESODemandZonalData
 from .ieso_ga import IESOGlobalAdjustmentClient
@@ -28,6 +28,7 @@ from .ieso_predispatch import (
     IESOPredispatchError,
 )
 from .ieso_shadow_prices import IESOShadowPricesClient, IESOShadowPricesData
+from .ieso_tx_limits import IESOTxLimitsClient, IESOTxLimitsData
 from .ieso_tx_outages import IESOTxOutagesClient, IESOTxOutagesData
 from .models import FuelMixData
 
@@ -102,6 +103,7 @@ class OntarioEnergyPricingData:
     # Optional supplementary data sources (best-effort fetches)
     fuel_mix: FuelMixData | None = None
     tx_outages: IESOTxOutagesData | None = None
+    tx_limits: IESOTxLimitsData | None = None
     shadow_prices: IESOShadowPricesData | None = None
     intertie_lmp: IESOIntertieLMPData | None = None
     demand_zonal: IESODemandZonalData | None = None
@@ -136,6 +138,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         # Supplementary (best-effort) data clients
         self._gen_output_client: IESOGenOutputClient | None = None
         self._tx_outages_client: IESOTxOutagesClient | None = None
+        self._tx_limits_client: IESOTxLimitsClient | None = None
         self._shadow_prices_client: IESOShadowPricesClient | None = None
         self._intertie_lmp_client: IESOIntertieLMPClient | None = None
         self._demand_zonal_client: IESODemandZonalClient | None = None
@@ -148,6 +151,16 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             always_update=False,
         )
 
+    @property
+    def zone(self) -> str:
+        """The IESO pricing zone resolved from the user's configured location.
+
+        Used by the Transmission Outage Risk sensor to filter IESO's own
+        outage-limit assessment to the user's region. Falls back to the
+        Toronto zone if the location is unset or unrecognized.
+        """
+        return get_zone_from_location(self._location or "")
+
     async def _async_setup(self) -> None:
         """Set up clients after Home Assistant is ready.
 
@@ -159,6 +172,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         self._predisp_client = IESOPredispatchClient(session)
         self._gen_output_client = IESOGenOutputClient(session)
         self._tx_outages_client = IESOTxOutagesClient(session)
+        self._tx_limits_client = IESOTxLimitsClient(session)
         self._shadow_prices_client = IESOShadowPricesClient(session)
         self._intertie_lmp_client = IESOIntertieLMPClient(session)
         self._demand_zonal_client = IESODemandZonalClient(session)
@@ -255,6 +269,9 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             self._tx_outages_client.fetch()
             if self._tx_outages_client
             else _async_none(),
+            self._tx_limits_client.fetch()
+            if self._tx_limits_client
+            else _async_none(),
             self._shadow_prices_client.fetch()
             if self._shadow_prices_client
             else _async_none(),
@@ -269,6 +286,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         (
             gen_output_result,
             tx_outages_result,
+            tx_limits_result,
             shadow_prices_result,
             intertie_lmp_result,
             demand_zonal_result,
@@ -276,6 +294,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
 
         fuel_mix = _to_fuel_mix(gen_output_result)
         tx_outages = _unwrap(tx_outages_result, "transmission outages")
+        tx_limits = _unwrap(tx_limits_result, "transmission limits")
         shadow_prices = _unwrap(shadow_prices_result, "shadow prices")
         intertie_lmp = _unwrap(intertie_lmp_result, "intertie LMP")
         demand_zonal = _unwrap(demand_zonal_result, "zonal demand")
@@ -309,6 +328,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
                 forecast_tomorrow=forecast_tomorrow,
                 fuel_mix=fuel_mix,
                 tx_outages=tx_outages,
+                tx_limits=tx_limits,
                 shadow_prices=shadow_prices,
                 intertie_lmp=intertie_lmp,
                 demand_zonal=demand_zonal,
