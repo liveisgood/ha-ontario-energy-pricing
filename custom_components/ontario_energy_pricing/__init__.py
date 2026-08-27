@@ -10,12 +10,11 @@ Provides sensors for Ontario electricity pricing components:
 from __future__ import annotations
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 
-from .const import CONF_ADMIN_FEE, DOMAIN, LOGGER
+from .const import CONF_ADMIN_FEE, CONF_LOCATION, DOMAIN, LOGGER
 from .coordinator import OntarioEnergyPricingCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
@@ -67,9 +66,17 @@ async def async_setup_entry(
 
     # Read admin_fee from options (set by options flow) with fallback to data
     admin_fee = entry.options.get(CONF_ADMIN_FEE, entry.data.get(CONF_ADMIN_FEE, 0.0))
-    LOGGER.debug("[INIT] Creating coordinator with admin_fee=%s", admin_fee)
+    # Read the user-configured location (city) so the LMP client selects the
+    # correct IESO pricing zone. The options flow stores it in options; older
+    # entries keep it in data. Falls back to None -> Toronto zone in the client.
+    location = entry.options.get(CONF_LOCATION, entry.data.get(CONF_LOCATION))
+    LOGGER.debug(
+        "[INIT] Creating coordinator with admin_fee=%s, location=%s",
+        admin_fee,
+        location,
+    )
 
-    coordinator = OntarioEnergyPricingCoordinator(hass, entry, admin_fee)
+    coordinator = OntarioEnergyPricingCoordinator(hass, entry, admin_fee, location)
 
     # Store coordinator in runtime_data (modern pattern)
     entry.runtime_data = coordinator

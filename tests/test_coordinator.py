@@ -1,15 +1,20 @@
-"""Tests for data update coordinators."""
+"""Tests for the unified data update coordinator.
+
+Tests the REAL coordinator API: ``OntarioEnergyPricingCoordinator(hass,
+entry, admin_fee, location=None)`` and ``_async_update_data``. The coordinator
+fetches LMP + GA (required) and predispatch forecasts + 5 supplementary feeds
+(best-effort); supplementary failures must degrade to ``None`` rather than
+fail the update.
+"""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
 
-from custom_components.ontario_energy_pricing.const import (
-    UPDATE_INTERVAL_LMP,
-)
+from custom_components.ontario_energy_pricing.const import UPDATE_INTERVAL_LMP
 from custom_components.ontario_energy_pricing.coordinator import (
     OntarioEnergyPricingCoordinator,
     OntarioEnergyPricingData,
@@ -20,166 +25,188 @@ from custom_components.ontario_energy_pricing.exceptions import (
 )
 
 
+def _mock_entry() -> MagicMock:
+    """A minimal mock ConfigEntry (required by the coordinator constructor)."""
+    entry = MagicMock()
+    entry.entry_id = "test_entry"
+    entry.title = "Test Ontario Energy Pricing"
+    return entry
+
+
+def _mock_lmp(data: OntarioEnergyPricingData) -> MagicMock:
+    """A mock IESOLMPClient returning canned LMP data."""
+    interval = MagicMock(
+        interval=1,
+        lmp_kwh=data.current_lmp_kwh,
+        lmp_mwh=data.current_lmp_mwh,
+        flag="DSO-RD",
+    )
+    mock_lmp_data = MagicMock(
+        current_lmp_kwh=data.current_lmp_kwh,
+        hour_average_kwh=data.hour_average_lmp_kwh,
+        delivery_hour=data.delivery_hour,
+        delivery_date=data.delivery_date,
+        intervals=[interval],
+        latest_interval=interval,
+    )
+    client = MagicMock()
+    client.async_get_current_lmp = AsyncMock(return_value=mock_lmp_data)
+    return client
+
+
+def _mock_ga(rate: float, trade_month: str) -> MagicMock:
+    """A mock IESOGlobalAdjustmentClient returning a canned GA rate ($/kWh)."""
+    mock_ga = MagicMock(rate=rate, trade_month=trade_month)
+    client = MagicMock()
+    client.async_get_current_rate = AsyncMock(return_value=mock_ga)
+    return client
+
+
+def _make_coordinator(
+    mock_hass: MagicMock,
+    lmp_client: MagicMock,
+    ga_client: MagicMock,
+    predisp_client: MagicMock | None = None,
+    *,
+    admin_fee: float = 1.45,
+    location: str | None = None,
+) -> OntarioEnergyPricingCoordinator:
+    """Build a coordinator with pre-wired clients (skips _async_setup)."""
+    coordinator = OntarioEnergyPricingCoordinator(
+        mock_hass, _mock_entry(), admin_fee, location
+    )
+    coordinator._lmp_client = lmp_client
+    coordinator._ga_client = ga_client
+    coordinator._predisp_client = predisp_client or MagicMock(
+        async_get_predispatch=AsyncMock(return_value=None),
+        async_get_day_ahead=AsyncMock(return_value=None),
+    )
+    # Supplementary clients: default to returning None so attributes degrade.
+    for attr in (
+        "_gen_output_client",
+        "_tx_outages_client",
+        "_shadow_prices_client",
+        "_intertie_lmp_client",
+        "_demand_zonal_client",
+    ):
+        setattr(coordinator, attr, MagicMock(fetch=AsyncMock(return_value=None)))
+    return coordinator
+
+
 @pytest.mark.asyncio
 async def test_coordinator_update_success(mock_hass, sample_coordinator_data) -> None:
-    """Test unified coordinator successfully fetches LMP and GA data."""
-    with patch(
-        "custom_components.ontario_energy_pricing.coordinator.async_get_clientsession"
-    ):
-        with patch(
-            "custom_components.ontario_energy_pricing.coordinator.IESOLMPClient"
-        ) as mock_lmp_class:
-            with patch(
-                "custom_components.ontario_energy_pricing.coordinator.IESOGlobalAdjustmentClient"
-            ) as mock_ga_class:
-                # Setup mocks
-                mock_lmp = MagicMock()
-                mock_lmp.async_get_current_lmp = AsyncMock(
-                    return_value=MagicMock(
-                        current_lmp_kwh=sample_coordinator_data.current_lmp_kwh,
-                        hour_average_kwh=sample_coordinator_data.hour_average_lmp_kwh,
-                        hour_average_mwh=sample_coordinator_data.current_lmp_mwh,
-                        delivery_hour=sample_coordinator_data.delivery_hour,
-                        delivery_date=sample_coordinator_data.delivery_date,
-                        intervals=[
-                            MagicMock(
-                                interval=i["interval"],
-                                lmp_kwh=i["lmp_kwh"],
-                                lmp_mwh=i["lmp_mwh"],
-                                flag=i["flag"],
-                            )
-                            for i in sample_coordinator_data.intervals
-                        ],
-                    )
-                )
-                mock_lmp_class.return_value = mock_lmp
+    """Coordinator fetches LMP + GA and returns unified data."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    result = await coord._async_update_data()
 
-                mock_ga = MagicMock()
-                mock_ga.async_get_current_rate = AsyncMock(
-                    return_value=MagicMock(
-                        rate=sample_coordinator_data.global_adjustment / 100,
-                        trade_month=sample_coordinator_data.trade_month,
-                    )
-                )
-                mock_ga_class.return_value = mock_ga
-
-                coordinator = OntarioEnergyPricingCoordinator(
-                    hass=mock_hass, admin_fee=1.45
-                )
-                result = await coordinator._async_update_data()
-
-                assert isinstance(result, OntarioEnergyPricingData)
-                assert result.current_lmp_kwh == sample_coordinator_data.current_lmp_kwh
-                assert (
-                    result.global_adjustment
-                    == sample_coordinator_data.global_adjustment
-                )
+    assert isinstance(result, OntarioEnergyPricingData)
+    assert result.current_lmp_kwh == sample_coordinator_data.current_lmp_kwh
+    assert result.global_adjustment == sample_coordinator_data.global_adjustment
+    assert result.admin_fee == 1.45
+    # Supplementary feeds degrade to None when their client returns None.
+    assert result.fuel_mix is None
+    assert result.tx_outages is None
 
 
 @pytest.mark.asyncio
 async def test_coordinator_lmp_failure(mock_hass) -> None:
-    """Test coordinator raises UpdateFailed on LMP error."""
-    with patch(
-        "custom_components.ontario_energy_pricing.coordinator.async_get_clientsession"
-    ):
-        with patch(
-            "custom_components.ontario_energy_pricing.coordinator.IESOLMPClient"
-        ) as mock_lmp_class:
-            mock_lmp = MagicMock()
-            mock_lmp.async_get_current_lmp = AsyncMock(
-                side_effect=IESOLMPError("Failed to fetch LMP")
-            )
-            mock_lmp_class.return_value = mock_lmp
+    """Coordinator raises UpdateFailed on LMP error."""
+    lmp = MagicMock()
+    lmp.async_get_current_lmp = AsyncMock(side_effect=IESOLMPError("Failed LMP"))
+    coord = _make_coordinator(mock_hass, lmp, _mock_ga(0.06, "2026-04"))
 
-            coordinator = OntarioEnergyPricingCoordinator(
-                hass=mock_hass, admin_fee=1.45
-            )
-
-            with pytest.raises(UpdateFailed) as exc_info:
-                await coordinator._async_update_data()
-            assert "LMP" in str(exc_info.value)
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coord._async_update_data()
+    assert "LMP" in str(exc_info.value)
 
 
 @pytest.mark.asyncio
 async def test_coordinator_ga_failure(mock_hass) -> None:
-    """Test coordinator raises UpdateFailed on GA error."""
-    with patch(
-        "custom_components.ontario_energy_pricing.coordinator.async_get_clientsession"
-    ):
-        with patch(
-            "custom_components.ontario_energy_pricing.coordinator.IESOLMPClient"
-        ) as mock_lmp_class:
-            mock_lmp = MagicMock()
-            mock_lmp.async_get_current_lmp = AsyncMock(return_value=MagicMock())
-            mock_lmp_class.return_value = mock_lmp
+    """Coordinator raises UpdateFailed on GA error."""
+    ga = MagicMock()
+    ga.async_get_current_rate = AsyncMock(side_effect=IESOXMLParseError("Invalid GA"))
+    coord = _make_coordinator(mock_hass, _mock_lmp(_basic_data()), ga)
 
-            with patch(
-                "custom_components.ontario_energy_pricing.coordinator.IESOGlobalAdjustmentClient"
-            ) as mock_ga_class:
-                mock_ga = MagicMock()
-                mock_ga.async_get_current_rate = AsyncMock(
-                    side_effect=IESOXMLParseError("Invalid GA XML")
-                )
-                mock_ga_class.return_value = mock_ga
+    with pytest.raises(UpdateFailed) as exc_info:
+        await coord._async_update_data()
+    assert "GA" in str(exc_info.value) or "IESO" in str(exc_info.value)
 
-                coordinator = OntarioEnergyPricingCoordinator(
-                    hass=mock_hass, admin_fee=1.45
-                )
 
-                with pytest.raises(UpdateFailed) as exc_info:
-                    await coordinator._async_update_data()
-                assert "GA" in str(exc_info.value) or "IESO" in str(exc_info.value)
+def test_coordinator_update_interval(mock_hass) -> None:
+    """Coordinator has the configured LMP update interval."""
+    coord = OntarioEnergyPricingCoordinator(mock_hass, _mock_entry(), admin_fee=1.45)
+    assert coord.update_interval is not None
+    assert coord.update_interval.total_seconds() == UPDATE_INTERVAL_LMP
 
 
 @pytest.mark.asyncio
-async def test_coordinator_update_interval(mock_hass) -> None:
-    """Test coordinator has correct update interval."""
-    with patch(
-        "custom_components.ontario_energy_pricing.coordinator.async_get_clientsession"
-    ):
-        coordinator = OntarioEnergyPricingCoordinator(hass=mock_hass, admin_fee=1.45)
-        assert coordinator.update_interval.total_seconds() == UPDATE_INTERVAL_LMP
+async def test_coordinator_calculated_rates(mock_hass) -> None:
+    """Coordinator calculates total_rate = LMP + GA + admin_fee (¢/kWh)."""
+    data = _basic_data(current_lmp_kwh=5.0, hour_average=5.5, current_lmp_mwh=50.0)
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(data),
+        _mock_ga(rate=0.06, trade_month="2026-04"),  # 0.06 $/kWh
+        admin_fee=1.45,
+    )
+    result = await coord._async_update_data()
+
+    assert result.current_lmp_kwh == 5.0
+    assert result.global_adjustment == 6.0  # 0.06 * 100 ¢/kWh
+    assert result.admin_fee == 1.45
+    assert result.total_rate == 12.45  # 5.0 + 6.0 + 1.45
 
 
 @pytest.mark.asyncio
-async def test_coordinator_calculated_rates(mock_hass, sample_coordinator_data) -> None:
-    """Test coordinator calculates total rates correctly."""
-    with patch(
-        "custom_components.ontario_energy_pricing.coordinator.async_get_clientsession"
-    ):
-        with patch(
-            "custom_components.ontario_energy_pricing.coordinator.IESOLMPClient"
-        ) as mock_lmp_class:
-            with patch(
-                "custom_components.ontario_energy_pricing.coordinator.IESOGlobalAdjustmentClient"
-            ) as mock_ga_class:
-                # Setup mocks with known data
-                mock_lmp = MagicMock()
-                mock_lmp.async_get_current_lmp = AsyncMock(
-                    return_value=MagicMock(
-                        current_lmp_kwh=5.0,
-                        hour_average_kwh=5.5,
-                        hour_average_mwh=55.0,
-                        delivery_hour=14,
-                        delivery_date="2026-04-12",
-                        intervals=[],
-                    )
-                )
-                mock_lmp_class.return_value = mock_lmp
+async def test_coordinator_location_propagated(mock_hass) -> None:
+    """Location is stored on the coordinator for the LMP client."""
+    coord = OntarioEnergyPricingCoordinator(
+        mock_hass, _mock_entry(), admin_fee=1.45, location="Ottawa"
+    )
+    assert coord._location == "Ottawa"
 
-                mock_ga = MagicMock()
-                mock_ga.async_get_current_rate = AsyncMock(
-                    return_value=MagicMock(rate=0.06, trade_month="2026-04")
-                )
-                mock_ga_class.return_value = mock_ga
 
-                coordinator = OntarioEnergyPricingCoordinator(
-                    hass=mock_hass, admin_fee=1.45
-                )
-                result = await coordinator._async_update_data()
+@pytest.mark.asyncio
+async def test_coordinator_rolling_price_history(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """Coordinator owns a rolling price history populated on each update."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    # deque is initialized in __init__ and is populated during updates.
+    assert hasattr(coord, "recent_prices")
+    before = len(coord.recent_prices)
+    await coord._async_update_data()
+    assert len(coord.recent_prices) == before + 1
+    assert coord.recent_prices[-1] == sample_coordinator_data.current_lmp_kwh
 
-                # Check calculations
-                assert result.current_lmp_kwh == 5.0
-                assert result.global_adjustment == 6.0  # 0.06 * 100
-                assert result.admin_fee == 1.45
-                assert result.total_rate == 12.45  # 5.0 + 6.0 + 1.45
+
+def _basic_data(
+    current_lmp_kwh: float = 5.0,
+    hour_average: float = 5.5,
+    current_lmp_mwh: float = 50.0,
+) -> OntarioEnergyPricingData:
+    """Minimal OntarioEnergyPricingData for tests."""
+    return OntarioEnergyPricingData(
+        current_lmp_kwh=current_lmp_kwh,
+        hour_average_lmp_kwh=hour_average,
+        current_lmp_mwh=current_lmp_mwh,
+        delivery_hour=14,
+        delivery_date="2026-04-12",
+        global_adjustment=6.0,
+        trade_month="2026-04",
+        admin_fee=1.45,
+    )

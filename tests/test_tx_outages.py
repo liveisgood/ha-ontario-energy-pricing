@@ -1,27 +1,6 @@
 """Tests for Transmission Outages client - IESO TxOutagesTodayAll."""
 
-import sys
 from unittest.mock import MagicMock
-
-# Mock Home Assistant modules
-sys.modules["homeassistant"] = MagicMock()
-sys.modules["homeassistant.exceptions"] = MagicMock()
-sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
-sys.modules["homeassistant.const"] = MagicMock()
-sys.modules["homeassistant.const"].Platform = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.core"] = MagicMock()
-sys.modules["homeassistant.helpers"] = MagicMock()
-sys.modules["homeassistant.helpers.aiohttp_client"] = MagicMock()
-sys.modules["homeassistant.helpers.update_coordinator"] = MagicMock()
-sys.modules["homeassistant.helpers.entity_platform"] = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.components"] = MagicMock()
-sys.modules["homeassistant.components.binary_sensor"] = MagicMock()
-sys.modules["homeassistant.components.sensor"] = MagicMock()
-sys.modules["voluptuous"] = MagicMock()
-
-sys.path.insert(0, "/home/dmalloc/pidev")
 
 from custom_components.ontario_energy_pricing.ieso_tx_outages import (
     IESOTxOutagesClient,
@@ -62,51 +41,55 @@ def make_outage_xml(outage_requests: list[dict]) -> str:
 </Document>"""
 
 
-SAMPLE_XML = make_outage_xml([
-    {
-        "id": "1-00123456",
-        "planned_start": "2026-06-14T06:00:00",
-        "planned_end": "2026-06-14T18:00:00",
-        "priority": "F",
-        "equipment": [{"name": "B5G", "type": "LINE"}],
-        "status": "IMPL",
-    },
-    {
-        "id": "1-00123457",
-        "planned_start": "2026-06-14T08:00:00",
-        "planned_end": "2026-06-16T20:00:00",
-        "priority": "E",
-        "equipment": [{"name": "T21R", "type": "TRANSFORMER"}],
-        "status": "IMPL",
-    },
-])
+SAMPLE_XML = make_outage_xml(
+    [
+        {
+            "id": "1-00123456",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "B5G", "type": "LINE"}],
+            "status": "IMPL",
+        },
+        {
+            "id": "1-00123457",
+            "planned_start": "2026-06-14T08:00:00",
+            "planned_end": "2026-06-16T20:00:00",
+            "priority": "E",
+            "equipment": [{"name": "T21R", "type": "TRANSFORMER"}],
+            "status": "IMPL",
+        },
+    ]
+)
 
-THREE_OUTAGE_XML = make_outage_xml([
-    {
-        "id": "1-00123456",
-        "planned_start": "2026-06-14T06:00:00",
-        "planned_end": "2026-06-14T18:00:00",
-        "priority": "F",
-        "equipment": [{"name": "B5G", "type": "LINE"}],
-        "status": "IMPL",
-    },
-    {
-        "id": "1-00123457",
-        "planned_start": "2026-06-14T08:00:00",
-        "planned_end": "2026-06-16T20:00:00",
-        "priority": "E",
-        "equipment": [{"name": "T21R", "type": "TRANSFORMER"}],
-        "status": "IMPL",
-    },
-    {
-        "id": "1-00123458",
-        "planned_start": "2026-06-15T00:00:00",
-        "planned_end": "2026-06-17T23:59:00",
-        "priority": "F",
-        "equipment": [{"name": "K2K", "type": "LINE"}],
-        "status": "PLANNED",
-    },
-])
+THREE_OUTAGE_XML = make_outage_xml(
+    [
+        {
+            "id": "1-00123456",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "B5G", "type": "LINE"}],
+            "status": "IMPL",
+        },
+        {
+            "id": "1-00123457",
+            "planned_start": "2026-06-14T08:00:00",
+            "planned_end": "2026-06-16T20:00:00",
+            "priority": "E",
+            "equipment": [{"name": "T21R", "type": "TRANSFORMER"}],
+            "status": "IMPL",
+        },
+        {
+            "id": "1-00123458",
+            "planned_start": "2026-06-15T00:00:00",
+            "planned_end": "2026-06-17T23:59:00",
+            "priority": "F",
+            "equipment": [{"name": "K2K", "type": "LINE"}],
+            "status": "PLANNED",
+        },
+    ]
+)
 
 EMPTY_XML = make_outage_xml([])
 

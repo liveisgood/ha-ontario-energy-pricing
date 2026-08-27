@@ -1,27 +1,6 @@
 """Simple tests for Shadow Prices client - direct testing without pytest."""
 
-import sys
 from unittest.mock import MagicMock
-
-# Mock Home Assistant modules
-sys.modules["homeassistant"] = MagicMock()
-sys.modules["homeassistant.exceptions"] = MagicMock()
-sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
-sys.modules["homeassistant.const"] = MagicMock()
-sys.modules["homeassistant.const"].Platform = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.core"] = MagicMock()
-sys.modules["homeassistant.helpers"] = MagicMock()
-sys.modules["homeassistant.helpers.aiohttp_client"] = MagicMock()
-sys.modules["homeassistant.helpers.update_coordinator"] = MagicMock()
-sys.modules["homeassistant.helpers.entity_platform"] = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.components"] = MagicMock()
-sys.modules["homeassistant.components.binary_sensor"] = MagicMock()
-sys.modules["homeassistant.components.sensor"] = MagicMock()
-sys.modules["voluptuous"] = MagicMock()
-
-sys.path.insert(0, "/home/dmalloc/pidev")
 
 from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
     IESOShadowPricesClient,
@@ -195,22 +174,22 @@ def test_parse_shadow_prices_xml():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
+
     assert data is not None
     assert data.delivery_date == "2026-06-08"
     assert len(data.constraints) >= 1
-    
+
     constraint = data.constraints["BASE CASE 0 NW.O.T21_R.V12N_D"]
     assert constraint is not None
     assert len(constraint.hourly_prices) >= 1
-    
+
     hour_24 = constraint.hourly_prices.get(24)
     assert hour_24 is not None
     assert len(hour_24.intervals) == 12
-    
+
     assert hour_24.intervals.get(4) == -8.38
     assert hour_24.intervals.get(12) == 0
-    
+
     print("✅ test_parse_shadow_prices_xml passed")
 
 
@@ -238,21 +217,21 @@ def test_shadow_price_zone_specific():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
+
     assert "NORTHWEST_IMPORT_LIMIT" in data.constraints
     assert "SOUTHWEST_EXPORT_LIMIT" in data.constraints
-    
+
     nw_constraint = data.constraints["NORTHWEST_IMPORT_LIMIT"]
     hour_15 = nw_constraint.hourly_prices.get(15)
     assert hour_15 is not None
     assert hour_15.intervals.get(1) == 25.5
     assert hour_15.intervals.get(2) == 30.0
-    
+
     sw_constraint = data.constraints["SOUTHWEST_EXPORT_LIMIT"]
     hour_15_sw = sw_constraint.hourly_prices.get(15)
     assert hour_15_sw is not None
     assert hour_15_sw.intervals.get(1) == 0
-    
+
     print("✅ test_shadow_price_zone_specific passed")
 
 
@@ -278,7 +257,7 @@ def test_get_max_shadow_price():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
+
     max_price = data.get_max_shadow_price(15)
     assert max_price == 50.0
     print("✅ test_get_max_shadow_price passed")
@@ -300,7 +279,7 @@ def test_shadow_price_current_hour():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
+
     current_hour_price = data.get_max_shadow_price(16)
     assert current_hour_price == 30.0
     print("✅ test_shadow_price_current_hour passed")
@@ -323,13 +302,13 @@ def test_negative_shadow_prices():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
-    constraint = data.constraints.get("TEST_CONSTRAINT")
-    hour_24 = constraint.hourly_prices.get(24)
-    
-    assert hour_24.intervals.get(1) == -1.08
-    assert hour_24.intervals.get(2) == -5.77
-    assert hour_24.intervals.get(3) == 0
+
+    constraint = data.constraints["TEST_CONSTRAINT"]
+    hour_24 = constraint.hourly_prices[24]
+
+    assert hour_24.intervals[1] == -1.08
+    assert hour_24.intervals[2] == -5.77
+    assert hour_24.intervals[3] == 0
     print("✅ test_negative_shadow_prices passed")
 
 
@@ -349,20 +328,20 @@ def test_empty_shadow_prices():
 </IntervalShadowPrices>
 </HourlyPrice>
 </DocBody></Document>""")
-    
-    constraint = data.constraints.get("EMPTY_CONSTRAINT")
-    hour_15 = constraint.hourly_prices.get(15)
-    
+
+    constraint = data.constraints["EMPTY_CONSTRAINT"]
+    hour_15 = constraint.hourly_prices[15]
+
     assert hour_15.intervals.get(1) in (0, None)
     assert hour_15.intervals.get(2) in (0, None)
     print("✅ test_empty_shadow_prices passed")
 
 
 if __name__ == "__main__":
-    from unittest.mock import MagicMock
-    
     # Mock Home Assistant dependencies
     import sys
+    from unittest.mock import MagicMock
+
     sys.modules["homeassistant"] = MagicMock()
     sys.modules["homeassistant.exceptions"] = MagicMock()
     sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
@@ -379,7 +358,7 @@ if __name__ == "__main__":
     sys.modules["homeassistant.components.binary_sensor"] = MagicMock()
     sys.modules["homeassistant.components.sensor"] = MagicMock()
     sys.modules["voluptuous"] = MagicMock()
-    
+
     test_parse_shadow_prices_xml()
     test_shadow_price_zone_specific()
     test_get_max_shadow_price()

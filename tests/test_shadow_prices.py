@@ -1,47 +1,18 @@
 """Tests for Shadow Prices client - congestion costs from IESO."""
 
-import pytest
-import sys
+import logging
 from unittest.mock import MagicMock
 
-# Mock Home Assistant modules BEFORE importing
-
-sys.modules["homeassistant"] = MagicMock()
-sys.modules["homeassistant.exceptions"] = MagicMock()
-sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
-sys.modules["homeassistant.const"] = MagicMock()
-sys.modules["homeassistant.const"].Platform = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.core"] = MagicMock()
-sys.modules["homeassistant.helpers"] = MagicMock()
-sys.modules["homeassistant.helpers.aiohttp_client"] = MagicMock()
-sys.modules["homeassistant.helpers.update_coordinator"] = MagicMock()
-sys.modules["homeassistant.helpers.entity_platform"] = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.components"] = MagicMock()
-sys.modules["homeassistant.components.binary_sensor"] = MagicMock()
-sys.modules["homeassistant.components.sensor"] = MagicMock()
-sys.modules["voluptuous"] = MagicMock()
-
-# NOW import the test modules
-import sys
-
-sys.path.insert(0, "/home/dmalloc/pidev")
-
-import logging
-import xml.etree.ElementTree as ET
-from datetime import datetime
+import pytest
 
 logging.basicConfig(level=logging.DEBUG)
 
-# Import after mocking
-from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
-    IESOShadowPricesClient,
-    IESOShadowPricesData,
+from custom_components.ontario_energy_pricing.ieso_shadow_prices import (  # noqa: E402
     IESOConstraintShadowPrice,
     IESOHourlyShadowPrice,
+    IESOShadowPricesClient,
+    IESOShadowPricesData,
 )
-
 
 # Sample XML from IESO RealtimeConstrShadowPrices feed
 SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
@@ -255,12 +226,12 @@ def test_negative_shadow_prices():
 </HourlyPrice>
 </DocBody></Document>""")
 
-    constraint = data.constraints.get("TEST_CONSTRAINT")
-    hour_24 = constraint.hourly_prices.get(24)
+    constraint = data.constraints["TEST_CONSTRAINT"]
+    hour_24 = constraint.hourly_prices[24]
 
-    assert hour_24.intervals.get(1) == -1.08
-    assert hour_24.intervals.get(2) == -5.77
-    assert hour_24.intervals.get(3) == 0
+    assert hour_24.intervals[1] == -1.08
+    assert hour_24.intervals[2] == -5.77
+    assert hour_24.intervals[3] == 0
 
 
 def test_empty_shadow_prices():
@@ -281,8 +252,8 @@ def test_empty_shadow_prices():
 </HourlyPrice>
 </DocBody></Document>""")
 
-    constraint = data.constraints.get("EMPTY_CONSTRAINT")
-    hour_15 = constraint.hourly_prices.get(15)
+    constraint = data.constraints["EMPTY_CONSTRAINT"]
+    hour_15 = constraint.hourly_prices[15]
 
     # Empty values should be treated as 0 or None
     assert hour_15.intervals.get(1) in (0, None)

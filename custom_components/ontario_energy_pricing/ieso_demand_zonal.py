@@ -15,7 +15,6 @@ import aiohttp
 
 from .exceptions import IESOPredispatchError
 
-
 IESO_DEMAND_ZONAL_URL: Final = (
     "https://reports-public.ieso.ca/public/RealtimeDemandZonal/"
     "PUB_RealtimeDemandZonal.csv"
@@ -84,7 +83,9 @@ class IESODemandZonalClient:
                 resp.raise_for_status()
                 content = await resp.text()
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise IESOPredispatchError(f"Failed to fetch demand zonal data: {err}") from err
+            raise IESOPredispatchError(
+                f"Failed to fetch demand zonal data: {err}"
+            ) from err
 
         return self._parse_csv(content)
 
@@ -96,82 +97,95 @@ class IESODemandZonalClient:
           Line 1: " CREATED AT YYYY/MM/DD HH:MM:SS "
           Line 2: "FOR YYYY"
           Line 3: "Date,Hour,Interval,Ontario Demand,NORTHWEST,NORTHEAST,..."
-          Line 4+: data rows
+          Line 4+: data rows (chronological, full-year cumulative)
+
+        The IESO CSV is a **cumulative year-to-date** file (~9 MB, hundreds of
+        thousands of rows). Consumers (the Demand Anomaly binary sensor) only
+        need the **latest 5-minute interval** — the sensor keeps its own rolling
+        history deque for trend detection. Parsing every row would allocate
+        hundreds of thousands of dataclass objects every update cycle (memory
+        explosion) and the downstream ``sum(demand_mw ...)`` would total the
+        entire year instead of the current interval. We therefore scan from the
+        end and keep only the most recent valid data row (one entry per zone).
         """
         demand_data: list[IESODemandZoneData] = []
 
-        lines = csv_content.strip().split('\n')
+        lines = csv_content.strip().split("\n")
         if len(lines) < 5:  # Need at least 4 header lines + 1 data row
             return IESODemandZonalData(demand_data=demand_data)
 
         # Line 3 is the CSV column header
-        header_line = lines[3].strip().replace('\r', '')
-        columns = [c.strip() for c in header_line.split(',')]
+        header_line = lines[3].strip().replace("\r", "")
+        columns = [c.strip() for c in header_line.split(",")]
 
         # Find which column indices correspond to zone columns
         zone_column_indices: dict[str, int] = {}
+        known_zones = {z.upper() for z in IESO_ZONE_COLUMNS}
         for idx, col in enumerate(columns):
             col_upper = col.upper()
-            if col_upper in [z.upper() for z in IESO_ZONE_COLUMNS]:
+            if col_upper in known_zones:
                 zone_column_indices[col_upper] = idx
-
-        if not zone_column_indices:
-            # Fallback: try to find zone columns dynamically
-            # Known zones are columns 4-13 (0-indexed), but headers may vary
-            known_zones = [z.upper() for z in IESO_ZONE_COLUMNS]
-            for idx, col in enumerate(columns):
-                if col.upper() in known_zones:
-                    zone_column_indices[col.upper()] = idx
 
         if not zone_column_indices:
             return IESODemandZonalData(demand_data=demand_data)
 
-        # Parse data rows (start from line 4)
-        for line in lines[4:]:
-            line = line.strip().replace('\r', '')
+        max_col = max(zone_column_indices.values())
+
+        # Scan from the end for the most recent valid data row. The file is
+        # chronological so the last valid row is the latest interval.
+        latest_parts: list[str] | None = None
+        for line in reversed(lines[4:]):
+            line = line.strip().replace("\r", "")
             if not line:
                 continue
-
-            parts = [p.strip() for p in line.split(',')]
-            if len(parts) <= max(zone_column_indices.values()):
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) <= max_col:
                 continue
-
-            # Parse date, hour, interval
-            date_str = parts[0]  # "YYYY-MM-DD"
+            # Validate date/hour/interval columns parse correctly.
             try:
-                hour = int(parts[1])
-                interval = int(parts[2])
+                int(parts[1])
+                int(parts[2])
+                datetime.strptime(parts[0], "%Y-%m-%d")
             except (ValueError, IndexError):
                 continue
+            latest_parts = parts
+            break
 
-            # Build timestamp: IESO hour 1 = 00:00-01:00
-            # Use the start of the interval as the timestamp
+        if latest_parts is None:
+            return IESODemandZonalData(demand_data=demand_data)
+
+        date_str = latest_parts[0]
+        hour = int(latest_parts[1])
+        interval = int(latest_parts[2])
+        base_date = datetime.strptime(date_str, "%Y-%m-%d")
+        # IESO hours are 1-24, subtract 1 to get 0-23; interval 1-12 -> 5-min
+        from datetime import timedelta
+
+        minutes = (hour - 1) * 60 + (interval - 1) * 5
+        timestamp = base_date + timedelta(minutes=minutes)
+
+        # Extract demand for each zone for this latest interval only.
+        # NOTE: The IESO RealtimeDemandZonal CSV publishes demand in units of
+        # 0.1 MW (verified against IESO RealtimeTotals XML which reports
+        # Ontario Demand ~18,900 MW while this CSV's matching peak is ~2,150).
+        # Multiply by 10 to convert to true MW so downstream attributes are
+        # labelled correctly. The Demand Anomaly sensor is relative
+        # (median comparison) so it is unaffected by the scale, but the
+        # published `total_demand_mw` / `demand_by_zone` attributes must be MW.
+        for zone_name_upper, col_idx in zone_column_indices.items():
             try:
-                base_date = datetime.strptime(date_str, "%Y-%m-%d")
-            except ValueError:
-                continue
-
-            # IESO hours are 1-24, subtract 1 to get 0-23
-            minutes = (hour - 1) * 60 + (interval - 1) * 5
-            from datetime import timedelta
-            timestamp = base_date + timedelta(minutes=minutes)
-
-            # Extract demand for each zone
-            for zone_name_upper, col_idx in zone_column_indices.items():
-                try:
-                    demand_str = parts[col_idx].strip()
-                    if not demand_str:
-                        continue
-                    demand_mw = float(demand_str)
-                except (ValueError, IndexError):
+                demand_str = latest_parts[col_idx].strip()
+                if not demand_str:
                     continue
-
-                demand_data.append(
-                    IESODemandZoneData(
-                        zone=zone_name_upper,
-                        timestamp=timestamp,
-                        demand_mw=demand_mw,
-                    )
+                demand_mw = float(demand_str) * 10.0
+            except (ValueError, IndexError):
+                continue
+            demand_data.append(
+                IESODemandZoneData(
+                    zone=zone_name_upper,
+                    timestamp=timestamp,
+                    demand_mw=demand_mw,
                 )
+            )
 
         return IESODemandZonalData(demand_data=demand_data)

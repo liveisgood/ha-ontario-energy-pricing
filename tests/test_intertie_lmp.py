@@ -1,60 +1,70 @@
-"""Tests for Intertie LMP client - IESO RealtimeIntertieLMP."""
+"""Tests for Intertie LMP client - IESO RealtimeIntertieLMP.
 
-import sys
+The sample XML mirrors the real IESO feed schema:
+
+    <Document xmlns="http://www.ieso.ca/schema">
+      <DocHeader><CreatedAt>...</CreatedAt></DocHeader>
+      <DocBody>
+        <DeliveryDate>...</DeliveryDate>
+        <DeliveryHour>...</DeliveryHour>
+        <IntertieLMPrice>
+          <IntertiePLName>EC.MARITIMES_NYSI:LMP</IntertiePLName>
+          <Components>
+            <LMPComponent>Intertie LMP</LMPComponent>
+            <IntervalLMP>
+              <Interval>1</Interval><LMP>93.23</LMP><Flag>DSO-RD</Flag>
+            </IntervalLMP>
+            ...
+          </Components>
+        </IntertieLMPrice>
+        ...
+      </DocBody>
+    </Document>
+
+The parser keeps, per intertie point, a flat list of ``IESOIntertieLMP``
+records keyed by (hour, interval). ``get_latest_lmp_by_intertie`` selects the
+record with the highest interval number.
+"""
+
 from unittest.mock import MagicMock
 
-# Mock Home Assistant modules
-sys.modules["homeassistant"] = MagicMock()
-sys.modules["homeassistant.exceptions"] = MagicMock()
-sys.modules["homeassistant.exceptions"].HomeAssistantError = Exception
-sys.modules["homeassistant.const"] = MagicMock()
-sys.modules["homeassistant.const"].Platform = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.core"] = MagicMock()
-sys.modules["homeassistant.helpers"] = MagicMock()
-sys.modules["homeassistant.helpers.aiohttp_client"] = MagicMock()
-sys.modules["homeassistant.helpers.update_coordinator"] = MagicMock()
-sys.modules["homeassistant.helpers.entity_platform"] = MagicMock()
-sys.modules["homeassistant.config_entries"] = MagicMock()
-sys.modules["homeassistant.components"] = MagicMock()
-sys.modules["homeassistant.components.binary_sensor"] = MagicMock()
-sys.modules["homeassistant.components.sensor"] = MagicMock()
-sys.modules["voluptuous"] = MagicMock()
-
-sys.path.insert(0, "/home/dmalloc/pidev")
-
 from custom_components.ontario_energy_pricing.ieso_intertie_lmp import (
+    IESOIntertieLMP,
     IESOIntertieLMPClient,
+    IESOIntertieLMPData,
 )
 
 SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <Document docID="RealtimeIntertieLMP" xmlns="http://www.ieso.ca/schema">
 <DocHeader>
-<DocTitle>Real-Time Intertie LMP Report</DocTitle>
+<DocTitle>Realtime 5-Min Intertie Energy LMP Report</DocTitle>
 <CreatedAt>2026-06-14T08:01:25</CreatedAt>
 </DocHeader>
 <DocBody>
-<DELIVERYDATE>2026-06-14</DELIVERYDATE>
-<HourlyPrice>
-<IntertiePoint>MICHIGAN</IntertiePoint>
-<DateTime>2026-06-14 08:00:00</DateTime>
-<LMP>25.50</LMP>
-</HourlyPrice>
-<HourlyPrice>
-<IntertiePoint>MICHIGAN</IntertiePoint>
-<DateTime>2026-06-14 08:05:00</DateTime>
-<LMP>26.00</LMP>
-</HourlyPrice>
-<HourlyPrice>
-<IntertiePoint>NEW_YORK</IntertiePoint>
-<DateTime>2026-06-14 08:00:00</DateTime>
-<LMP>24.75</LMP>
-</HourlyPrice>
-<HourlyPrice>
-<IntertiePoint>QUEBEC</IntertiePoint>
-<DateTime>2026-06-14 08:00:00</DateTime>
-<LMP>23.20</LMP>
-</HourlyPrice>
+<DeliveryDate>2026-06-14</DeliveryDate>
+<DeliveryHour>9</DeliveryHour>
+<IntertieLMPrice>
+<IntertiePLName>EC.MARITIMES_NYSI:LMP</IntertiePLName>
+<Components>
+<LMPComponent>Intertie LMP</LMPComponent>
+<IntervalLMP><Interval>1</Interval><LMP>25.50</LMP><Flag>DSO-RD</Flag></IntervalLMP>
+<IntervalLMP><Interval>2</Interval><LMP>26.00</LMP><Flag>DSO-RD</Flag></IntervalLMP>
+</Components>
+</IntertieLMPrice>
+<IntertieLMPrice>
+<IntertiePLName>MB.SEVENSISTERS_MBSK:LMP</IntertiePLName>
+<Components>
+<LMPComponent>Intertie LMP</LMPComponent>
+<IntervalLMP><Interval>1</Interval><LMP>24.75</LMP><Flag>DSO-RD</Flag></IntervalLMP>
+</Components>
+</IntertieLMPrice>
+<IntertieLMPrice>
+<IntertiePLName>PQ.QUEBEC_INT:LMP</IntertiePLName>
+<Components>
+<LMPComponent>Intertie LMP</LMPComponent>
+<IntervalLMP><Interval>1</Interval><LMP>23.20</LMP><Flag>DSO-RD</Flag></IntervalLMP>
+</Components>
+</IntertieLMPrice>
 </DocBody>
 </Document>
 """
@@ -62,102 +72,97 @@ SAMPLE_XML = """<?xml version="1.0" encoding="UTF-8"?>
 EMPTY_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <Document docID="RealtimeIntertieLMP" xmlns="http://www.ieso.ca/schema">
 <DocHeader>
-<DocTitle>Real-Time Intertie LMP Report</DocTitle>
 <CreatedAt>2026-06-14T08:01:25</CreatedAt>
 </DocHeader>
 <DocBody>
-<DELIVERYDATE>2026-06-14</DELIVERYDATE>
+<DeliveryDate>2026-06-14</DeliveryDate>
+<DeliveryHour>9</DeliveryHour>
 </DocBody>
 </Document>
 """
 
 
 def test_parse_intertie_lmp_xml():
-    """Test parsing of intertie LMP XML."""
+    """Test parsing of intertie LMP XML against the real IESO schema."""
     client = IESOIntertieLMPClient(MagicMock())
     data = client._parse_xml(SAMPLE_XML)
-    
+
+    assert isinstance(data, IESOIntertieLMPData)
+    assert data.delivery_date == "2026-06-14"
+    assert data.delivery_hour == 9
+    # 3 points: MARITIMES_NYSI (2 intervals) + SEVENSISTERS (1) + QUEBEC (1) = 4 records
     assert len(data.lmp_data) == 4
-    
-    # Check Michigan 08:00 entry
-    michigan_0800 = next((l for l in data.lmp_data 
-                          if l.intertie_point == "MICHIGAN" and l.timestamp.hour == 8 and l.timestamp.minute == 0), None)
-    assert michigan_0800 is not None
-    assert michigan_0800.lmp_mwh == 25.50
-    
-    # Check Michigan 08:05 entry
-    michigan_0805 = next((l for l in data.lmp_data 
-                          if l.intertie_point == "MICHIGAN" and l.timestamp.hour == 8 and l.timestamp.minute == 5), None)
-    assert michigan_0805 is not None
-    assert michigan_0805.lmp_mwh == 26.00
-    
-    # Check New York entry
-    newyork_0800 = next((l for l in data.lmp_data 
-                         if l.intertie_point == "NEW_YORK" and l.timestamp.hour == 8 and l.timestamp.minute == 0), None)
-    assert newyork_0800 is not None
-    assert newyork_0800.lmp_mwh == 24.75
-    
-    # Check Quebec entry
-    quebec_0800 = next((l for l in data.lmp_data 
-                        if l.intertie_point == "QUEBEC" and l.timestamp.hour == 8 and l.timestamp.minute == 0), None)
-    assert quebec_0800 is not None
-    assert quebec_0800.lmp_mwh == 23.20
-    
-    # Check that we have the right intertie points
+
     points = data.get_intertie_points()
-    assert set(points) == {"MICHIGAN", "NEW_YORK", "QUEBEC"}
+    assert set(points) == {
+        "EC.MARITIMES_NYSI:LMP",
+        "MB.SEVENSISTERS_MBSK:LMP",
+        "PQ.QUEBEC_INT:LMP",
+    }
+
+    # Spot-check a record's fields.
+    rec = next(
+        r
+        for r in data.lmp_data
+        if r.intertie_point == "EC.MARITIMES_NYSI:LMP" and r.interval == 1
+    )
+    assert rec.delivery_hour == 9
+    assert rec.lmp_mwh == 25.50
+    assert rec.flag == "DSO-RD"
+    assert isinstance(rec, IESOIntertieLMP)
 
 
 def test_get_lmp_by_intertie():
-    """Test getting LMP data by intertie point."""
+    """Test getting all LMP records for a specific intertie point."""
     client = IESOIntertieLMPClient(MagicMock())
     data = client._parse_xml(SAMPLE_XML)
-    
-    michigan_data = data.get_lmp_by_intertie("MICHIGAN")
-    assert len(michigan_data) == 2  # Two time points for Michigan
-    
-    newyork_data = data.get_lmp_by_intertie("NEW_YORK")
-    assert len(newyork_data) == 1  # One time point for New York
-    
-    quebec_data = data.get_lmp_by_intertie("QUEBEC")
-    assert len(quebec_data) == 1  # One time point for Quebec
-    
-    # Check that data is sorted by time (should be in order from XML)
-    assert michigan_data[0].timestamp < michigan_data[1].timestamp
+
+    maritimes = data.get_lmp_by_intertie("EC.MARITIMES_NYSI:LMP")
+    assert len(maritimes) == 2  # two intervals
+    assert {r.interval for r in maritimes} == {1, 2}
+
+    # Case-insensitive lookup
+    assert len(data.get_lmp_by_intertie("ec.maritimes_nysi:lmp")) == 2
+
+    # Non-existent point returns empty list
+    assert data.get_lmp_by_intertie("NOPE") == []
 
 
 def test_get_latest_lmp_by_intertie():
-    """Test getting the most recent LMP by intertie point."""
+    """Test getting the most recent (highest interval) LMP by intertie point."""
     client = IESOIntertieLMPClient(MagicMock())
     data = client._parse_xml(SAMPLE_XML)
-    
-    latest_michigan = data.get_latest_lmp_by_intertie("MICHIGAN")
-    assert latest_michigan is not None
-    assert latest_michigan.intertie_point == "MICHIGAN"
-    assert latest_michigan.timestamp.hour == 8
-    assert latest_michigan.timestamp.minute == 5  # Latest timestamp
-    assert latest_michigan.lmp_mwh == 26.00  # Latest value
-    
-    latest_newyork = data.get_latest_lmp_by_intertie("NEW_YORK")
-    assert latest_newyork is not None
-    assert latest_newyork.intertie_point == "NEW_YORK"
-    assert latest_newyork.timestamp.hour == 8
-    assert latest_newyork.timestamp.minute == 0  # Only timestamp
-    assert latest_newyork.lmp_mwh == 24.75  # Only value
-    
-    latest_quebec = data.get_latest_lmp_by_intertie("QUEBEC")
-    assert latest_quebec is not None
-    assert latest_quebec.intertie_point == "QUEBEC"
-    assert latest_quebec.timestamp.hour == 8
-    assert latest_quebec.timestamp.minute == 0  # Only timestamp
-    assert latest_quebec.lmp_mwh == 23.20  # Only value
+
+    latest = data.get_latest_lmp_by_intertie("EC.MARITIMES_NYSI:LMP")
+    assert latest is not None
+    assert latest.interval == 2  # highest interval
+    assert latest.lmp_mwh == 26.00
+
+    # Single-interval point: latest is the only record.
+    latest_single = data.get_latest_lmp_by_intertie("MB.SEVENSISTERS_MBSK:LMP")
+    assert latest_single is not None
+    assert latest_single.interval == 1
+    assert latest_single.lmp_mwh == 24.75
+
+
+def test_get_current_interval_lmp():
+    """Test convenience accessor for the current interval LMP."""
+    client = IESOIntertieLMPClient(MagicMock())
+    data = client._parse_xml(SAMPLE_XML)
+
+    assert data.get_current_interval_lmp("EC.MARITIMES_NYSI:LMP") == 26.00
+    assert data.get_current_interval_lmp("PQ.QUEBEC_INT:LMP") == 23.20
+    # Unknown point -> None
+    assert data.get_current_interval_lmp("NOPE") is None
 
 
 def test_empty_intertie_lmp():
-    """Test parsing of empty intertie LMP XML."""
+    """Test parsing of intertie LMP XML with no IntertieLMPrice entries."""
     client = IESOIntertieLMPClient(MagicMock())
     data = client._parse_xml(EMPTY_XML)
-    
+
+    assert data.delivery_date == "2026-06-14"
+    assert data.delivery_hour == 9
     assert len(data.lmp_data) == 0
     assert data.get_intertie_points() == []
 
@@ -166,15 +171,15 @@ def test_get_latest_lmp_by_intertie_empty():
     """Test getting latest LMP from empty data returns None."""
     client = IESOIntertieLMPClient(MagicMock())
     data = client._parse_xml(EMPTY_XML)
-    
-    result = data.get_latest_lmp_by_intertie("MICHIGAN")
-    assert result is None
+
+    assert data.get_latest_lmp_by_intertie("EC.MARITIMES_NYSI:LMP") is None
 
 
 if __name__ == "__main__":
     test_parse_intertie_lmp_xml()
     test_get_lmp_by_intertie()
     test_get_latest_lmp_by_intertie()
+    test_get_current_interval_lmp()
     test_empty_intertie_lmp()
     test_get_latest_lmp_by_intertie_empty()
     print("✅ All Intertie LMP tests passed!")

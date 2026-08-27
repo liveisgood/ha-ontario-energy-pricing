@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 if TYPE_CHECKING:
@@ -15,13 +17,71 @@ if TYPE_CHECKING:
 
 from .const import DOMAIN, LOGGER, UPDATE_INTERVAL_LMP
 from .exceptions import IESOLMPError, IESOXMLParseError
+from .ieso_demand_zonal import IESODemandZonalClient, IESODemandZonalData
 from .ieso_ga import IESOGlobalAdjustmentClient
+from .ieso_gen_output import IESOGenOutputClient, IESOGenOutputData
+from .ieso_intertie_lmp import IESOIntertieLMPClient, IESOIntertieLMPData
 from .ieso_lmp import IESOLMPClient
 from .ieso_predispatch import (
     IESOForecastData,
     IESOPredispatchClient,
     IESOPredispatchError,
 )
+from .ieso_shadow_prices import IESOShadowPricesClient, IESOShadowPricesData
+from .ieso_tx_outages import IESOTxOutagesClient, IESOTxOutagesData
+from .models import FuelMixData
+
+
+async def _async_none() -> None:
+    """Return None asynchronously; placeholder for disabled optional clients."""
+    return None
+
+
+def _unwrap(result: object, label: str) -> Any:
+    """Unwrap a best-effort fetch result, logging failures and returning None.
+
+    ``asyncio.gather(..., return_exceptions=True)`` may return a ``BaseException``
+    for a failed coroutine; we surface the failure as a warning and degrade to
+    ``None`` so the integration keeps working without that supplementary feed.
+    """
+    if isinstance(result, BaseException):
+        if isinstance(result, IESOPredispatchError):
+            LOGGER.warning("Failed to fetch IESO %s: %s", label, result)
+        else:
+            LOGGER.warning("Unexpected error fetching IESO %s: %s", label, result)
+        return None
+    return result
+
+
+def _to_fuel_mix(result: object) -> FuelMixData | None:
+    """Convert IESO generator output data into a FuelMixData model.
+
+    The binary sensor reads ``fuel_mix.gas_mw``, ``total_mw``,
+    ``renewable_percentage`` and ``carbon_intensity_gco2_per_kwh``. We map the
+    latest available hour from the IESO GenOutputbyFuelHourly feed into the
+    frozen :class:`FuelMixData` model used downstream.
+    """
+    data = _unwrap(result, "generator output (fuel mix)")
+    if data is None or not isinstance(data, IESOGenOutputData):
+        return None
+    hour_output = data.current_hour_output()
+    if hour_output is None:
+        return None
+
+    def _mw(fuel: str) -> float:
+        out = hour_output.get_fuel(fuel)
+        return out.mw if out is not None else 0.0
+
+    return FuelMixData(
+        timestamp=data.date,
+        nuclear_mw=_mw("NUCLEAR"),
+        hydro_mw=_mw("HYDRO"),
+        wind_mw=_mw("WIND"),
+        solar_mw=_mw("SOLAR"),
+        gas_mw=_mw("GAS"),
+        biofuel_mw=_mw("BIOFUEL"),
+        other_mw=_mw("OTHER"),
+    )
 
 
 @dataclass(frozen=True)
@@ -39,6 +99,12 @@ class OntarioEnergyPricingData:
     intervals: list[dict[str, Any]] = field(default_factory=list)
     forecast_today: IESOForecastData | None = None
     forecast_tomorrow: IESOForecastData | None = None
+    # Optional supplementary data sources (best-effort fetches)
+    fuel_mix: FuelMixData | None = None
+    tx_outages: IESOTxOutagesData | None = None
+    shadow_prices: IESOShadowPricesData | None = None
+    intertie_lmp: IESOIntertieLMPData | None = None
+    demand_zonal: IESODemandZonalData | None = None
 
     @property
     def total_rate(self) -> float:
@@ -46,7 +112,7 @@ class OntarioEnergyPricingData:
         return self.current_lmp_kwh + self.global_adjustment + self.admin_fee
 
 
-class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
+class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricingData]):
     """Unified coordinator for Ontario Energy Pricing data."""
 
     def __init__(
@@ -54,12 +120,25 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
         hass: HomeAssistant,
         entry: ConfigEntry,
         admin_fee: float,
+        location: str | None = None,
     ) -> None:
         """Initialize the coordinator."""
         self._admin_fee = admin_fee
+        # User-configured location (city) used to select the IESO pricing zone.
+        # Falls back to the Toronto zone if unset/unknown.
+        self._location = location
+        # Rolling recent LMP history (¢/kWh) for grid-stress price-trend
+        # detection; ~2 hours at the 4.5-minute update interval.
+        self.recent_prices: deque[float] = deque(maxlen=27)
         self._lmp_client: IESOLMPClient | None = None
         self._ga_client: IESOGlobalAdjustmentClient | None = None
         self._predisp_client: IESOPredispatchClient | None = None
+        # Supplementary (best-effort) data clients
+        self._gen_output_client: IESOGenOutputClient | None = None
+        self._tx_outages_client: IESOTxOutagesClient | None = None
+        self._shadow_prices_client: IESOShadowPricesClient | None = None
+        self._intertie_lmp_client: IESOIntertieLMPClient | None = None
+        self._demand_zonal_client: IESODemandZonalClient | None = None
         super().__init__(
             hass=hass,
             logger=LOGGER,
@@ -74,12 +153,15 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
 
         This is called automatically during async_config_entry_first_refresh.
         """
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
         session = async_get_clientsession(self.hass)
-        self._lmp_client = IESOLMPClient(session)
+        self._lmp_client = IESOLMPClient(session, self._location)
         self._ga_client = IESOGlobalAdjustmentClient(session)
         self._predisp_client = IESOPredispatchClient(session)
+        self._gen_output_client = IESOGenOutputClient(session)
+        self._tx_outages_client = IESOTxOutagesClient(session)
+        self._shadow_prices_client = IESOShadowPricesClient(session)
+        self._intertie_lmp_client = IESOIntertieLMPClient(session)
+        self._demand_zonal_client = IESODemandZonalClient(session)
 
     async def _async_update_data(self) -> OntarioEnergyPricingData:
         """Fetch all pricing data from IESO."""
@@ -117,6 +199,11 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
 
         lmp_data = lmp_result
         ga_data = ga_result
+        assert not isinstance(lmp_data, BaseException)
+        assert not isinstance(ga_data, BaseException)
+
+        # Track rolling price history for trend / grid-stress detection.
+        self.recent_prices.append(lmp_data.current_lmp_kwh)
 
         # Fetch forecast data in parallel, but allow failures
         forecast_results = await asyncio.gather(
@@ -126,10 +213,10 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
         )
         forecast_today_result, forecast_tomorrow_result = forecast_results
 
-        forecast_today = None
-        forecast_tomorrow = None
+        forecast_today: IESOForecastData | None = None
+        forecast_tomorrow: IESOForecastData | None = None
 
-        if not isinstance(forecast_today_result, Exception):
+        if not isinstance(forecast_today_result, BaseException):
             forecast_today = forecast_today_result
         else:
             if isinstance(forecast_today_result, IESOPredispatchError):
@@ -143,7 +230,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
                     forecast_today_result,
                 )
 
-        if not isinstance(forecast_tomorrow_result, Exception):
+        if not isinstance(forecast_tomorrow_result, BaseException):
             forecast_tomorrow = forecast_tomorrow_result
         else:
             if isinstance(forecast_tomorrow_result, IESOPredispatchError):
@@ -156,6 +243,42 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
                     "Unexpected error fetching IESO day-ahead forecast: %s",
                     forecast_tomorrow_result,
                 )
+
+        # Fetch supplementary data (fuel mix, outages, shadow prices, intertie
+        # LMP, zonal demand) in parallel. These are best-effort: any failure is
+        # logged and the corresponding attribute stays None so binary sensors
+        # degrade gracefully instead of crashing the whole update.
+        supp_results = await asyncio.gather(
+            self._gen_output_client.fetch()
+            if self._gen_output_client
+            else _async_none(),
+            self._tx_outages_client.fetch()
+            if self._tx_outages_client
+            else _async_none(),
+            self._shadow_prices_client.fetch()
+            if self._shadow_prices_client
+            else _async_none(),
+            self._intertie_lmp_client.fetch()
+            if self._intertie_lmp_client
+            else _async_none(),
+            self._demand_zonal_client.fetch()
+            if self._demand_zonal_client
+            else _async_none(),
+            return_exceptions=True,
+        )
+        (
+            gen_output_result,
+            tx_outages_result,
+            shadow_prices_result,
+            intertie_lmp_result,
+            demand_zonal_result,
+        ) = supp_results
+
+        fuel_mix = _to_fuel_mix(gen_output_result)
+        tx_outages = _unwrap(tx_outages_result, "transmission outages")
+        shadow_prices = _unwrap(shadow_prices_result, "shadow prices")
+        intertie_lmp = _unwrap(intertie_lmp_result, "intertie LMP")
+        demand_zonal = _unwrap(demand_zonal_result, "zonal demand")
 
         try:
             return OntarioEnergyPricingData(
@@ -184,6 +307,11 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator):
                 ],
                 forecast_today=forecast_today,
                 forecast_tomorrow=forecast_tomorrow,
+                fuel_mix=fuel_mix,
+                tx_outages=tx_outages,
+                shadow_prices=shadow_prices,
+                intertie_lmp=intertie_lmp,
+                demand_zonal=demand_zonal,
             )
         except Exception as err:
             raise UpdateFailed(f"Error processing IESO data: {err}") from err

@@ -4,12 +4,21 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Final
 
-from homeassistant.helpers.diagnostics import async_redact_data
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+
+# ``async_redact_data`` moved between HA versions: historically in
+# ``homeassistant.helpers.diagnostics``, relocated to
+# ``homeassistant.helpers.redact`` in newer HA (2026.x). Support both so the
+# integration loads regardless of the HA version running in production.
+try:  # pragma: no cover - depends on HA version
+    from homeassistant.helpers.redact import async_redact_data
+except ImportError:  # pragma: no cover - older HA
+    from homeassistant.helpers.diagnostics import (  # type: ignore[import-not-found,no-redef]
+        async_redact_data,
+    )
 
 if TYPE_CHECKING:
-    from homeassistant.config_entries import ConfigEntry
-    from homeassistant.core import HomeAssistant
-
     from .coordinator import OntarioEnergyPricingCoordinator
 
 # Redact user's location for privacy

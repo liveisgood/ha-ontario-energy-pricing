@@ -1,34 +1,36 @@
 """Binary sensor platform for Ontario Energy Pricing."""
+
 from __future__ import annotations
 
 import logging
 from collections import deque
+from datetime import datetime
 from typing import Any
 
 from homeassistant.components.binary_sensor import (
-    BinarySensorEntity,
     BinarySensorDeviceClass,
+    BinarySensorEntity,
 )
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import (
-    DOMAIN,
     CONF_CHEAPEST_WINDOWS,
+    DEFAULT_ARBITRAGE_SPREAD_THRESHOLD,
+    DEFAULT_BINDING_CONSTRAINTS_THRESHOLD,
+    DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    DEFAULT_DEMAND_HISTORY_SIZE,
     DEFAULT_OUTAGE_CAPACITY_THRESHOLD,
     DEFAULT_OUTAGE_COUNT_THRESHOLD,
     DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD,
     DEFAULT_SHADOW_PRICE_MAX_THRESHOLD,
-    DEFAULT_BINDING_CONSTRAINTS_THRESHOLD,
-    DEFAULT_ARBITRAGE_SPREAD_THRESHOLD,
-    DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
-    DEFAULT_DEMAND_HISTORY_SIZE,
+    DOMAIN,
 )
 from .coordinator import (
-    OntarioEnergyPricingData,
     OntarioEnergyPricingCoordinator,
+    OntarioEnergyPricingData,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -98,8 +100,6 @@ class OntarioCheapestHoursBinarySensor(
     @property
     def is_on(self) -> bool | None:
         """Return True if current hour is in cheapest window."""
-        from datetime import datetime
-
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.forecast_today:
             return None
@@ -111,8 +111,6 @@ class OntarioCheapestHoursBinarySensor(
     @property
     def extra_state_attributes(self) -> dict[str, object] | None:
         """Return entity specific state attributes."""
-        from datetime import datetime
-
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.forecast_today:
             return None
@@ -203,6 +201,7 @@ class OntarioGridStressedSensor(
         """Return the name of the sensor."""
         return "Grid Stressed (High Prices Likely)"
 
+    @property
     def is_on(self) -> bool | None:
         """Return True if grid is stressed."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
@@ -211,24 +210,21 @@ class OntarioGridStressedSensor(
 
         # Signal 1: Gas is dominant marginal setter (>50% of generation)
         gas_dominant = (
-            data.fuel_mix
-            and data.fuel_mix.gas_mw > (data.fuel_mix.total_mw * 0.5)
+            data.fuel_mix and data.fuel_mix.gas_mw > (data.fuel_mix.total_mw * 0.5)
             if data.fuel_mix and data.fuel_mix.total_mw > 0
             else False
         )
 
         # Signal 2: Low renewable competition for gas (<20% zero-carbon)
         renewable_low = (
-            data.fuel_mix
-            and data.fuel_mix.renewable_percentage < 20
+            data.fuel_mix and data.fuel_mix.renewable_percentage < 20
             if data.fuel_mix
             else False
         )
 
         # Signal 3: High carbon intensity (>300 gCO2/kWh = gas-heavy)
         carbon_high = (
-            data.fuel_mix
-            and data.fuel_mix.carbon_intensity_gco2_per_kwh > 300
+            data.fuel_mix and data.fuel_mix.carbon_intensity_gco2_per_kwh > 300
             if data.fuel_mix
             else False
         )
@@ -254,21 +250,22 @@ class OntarioGridStressedSensor(
                         total_price += price
                         count += 1
             avg_shadow_price = total_price / count if count > 0 else 0.0
-            shadow_price_high = avg_shadow_price > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
+            shadow_price_high = (
+                avg_shadow_price > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
+            )
 
         # Signal 7: High demand anomaly (>20% above recent median)
         demand_anomaly_high = False
         if data.demand_zonal:
             total_demand = sum(
-                zone_data.demand_mw
-                for zone_data in data.demand_zonal.demand_data
+                zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
             )
             # We would need historical data to compute anomaly, but we don't have it here.
             # For now, we'll skip this signal and rely on the dedicated Demand Anomaly sensor.
-            pass
 
         # Signal 8: High intertie spread (>15 $/MWh max spread)
         intertie_spread_high = False
+        intertie_spread = 0.0
         if data.intertie_lmp:
             lmp_values = [
                 lmp.lmp_mwh
@@ -276,15 +273,19 @@ class OntarioGridStressedSensor(
                 if lmp.lmp_mwh is not None
             ]
             if lmp_values:
-                max_spread = max(lmp_values) - min(lmp_values)
-                intertie_spread_high = max_spread > DEFAULT_ARBITRAGE_SPREAD_THRESHOLD
+                intertie_spread = max(lmp_values) - min(lmp_values)
+                intertie_spread_high = (
+                    intertie_spread > DEFAULT_ARBITRAGE_SPREAD_THRESHOLD
+                )
 
         # Grid stressed if: (gas dominant OR high carbon) AND (low renewable OR price trending up)
         # OR any of the new stress signals are high
         original_condition = (gas_dominant or carbon_high) and (
             renewable_low or price_trending_up
         )
-        new_condition = outage_capacity_high or shadow_price_high or intertie_spread_high
+        new_condition = (
+            outage_capacity_high or shadow_price_high or intertie_spread_high
+        )
 
         is_stressed = original_condition or new_condition
 
@@ -292,7 +293,7 @@ class OntarioGridStressedSensor(
         LOGGER.debug(
             "Grid stressed check: price=%.2fc gas=%.0fMW (%.1f%%) dominant=%s "
             "renewable=%.1f%% low=%s carbon=%.0f high=%s trending=%s "
-            "outage_cap=%.1fMW high=%s shadow_price=%.2f avg high=%s "
+            "outage_cap=%.1fMW high=%s shadow_price_high=%s "
             "intertie_spread=%.2f high=%s -> stressed=%s",
             data.current_lmp_kwh if data else 0,
             data.fuel_mix.gas_mw if data.fuel_mix else 0,
@@ -307,9 +308,8 @@ class OntarioGridStressedSensor(
             price_trending_up,
             data.tx_outages.get_total_capacity_impact() if data.tx_outages else 0,
             outage_capacity_high,
-            shadow_price_high if 'shadow_price_high' in locals() else 0,
-            shadow_price_high if 'shadow_price_high' in locals() else False,
-            (max(lmp_values) - min(lmp_values)) if data.intertie_lmp and [lmp.lmp_mwh for lmp in data.intertie_lmp.lmp_data if lmp.lmp_mwh is not None] else 0,
+            shadow_price_high,
+            intertie_spread,
             intertie_spread_high,
             is_stressed,
         )
@@ -340,17 +340,13 @@ class OntarioGridStressedSensor(
             return None
         attrs = {
             "current_price_cents_per_kwh": round(data.current_lmp_kwh, 2),
-            "gas_generation_mw": round(
-                data.fuel_mix.gas_mw, 0
-            ) if data.fuel_mix else 0,
+            "gas_generation_mw": round(data.fuel_mix.gas_mw, 0) if data.fuel_mix else 0,
             "gas_percentage": round(
                 data.fuel_mix.gas_mw / data.fuel_mix.total_mw * 100, 1
             )
             if data.fuel_mix and data.fuel_mix.total_mw > 0
             else 0,
-            "renewable_percentage": round(
-                data.fuel_mix.renewable_percentage, 1
-            )
+            "renewable_percentage": round(data.fuel_mix.renewable_percentage, 1)
             if data.fuel_mix
             else 0,
             "carbon_intensity_gco2_per_kwh": round(
@@ -358,9 +354,7 @@ class OntarioGridStressedSensor(
             )
             if data.fuel_mix
             else 0,
-            "total_generation_mw": round(
-                data.fuel_mix.total_mw, 0
-            )
+            "total_generation_mw": round(data.fuel_mix.total_mw, 0)
             if data.fuel_mix
             else 0,
             "gas_dominant": data.fuel_mix.gas_mw > (data.fuel_mix.total_mw * 0.5)
@@ -381,9 +375,7 @@ class OntarioGridStressedSensor(
                     "tx_outage_total_capacity_mw": round(
                         data.tx_outages.get_total_capacity_impact(), 1
                     ),
-                    "tx_outage_active_count": len(
-                        data.tx_outages.get_active_outages()
-                    ),
+                    "tx_outage_active_count": len(data.tx_outages.get_active_outages()),
                     "tx_outage_total_count": len(data.tx_outages.outages),
                 }
             )
@@ -474,7 +466,9 @@ class OntarioOutageRiskBinarySensor(
     @property
     def icon(self) -> str:
         """Return the icon of the sensor."""
-        return "mdi:transmission-tower-alert" if self.is_on else "mdi:transmission-tower"
+        return (
+            "mdi:transmission-tower-alert" if self.is_on else "mdi:transmission-tower"
+        )
 
     @property
     def extra_state_attributes(self) -> dict[str, object] | None:
@@ -580,7 +574,9 @@ class OntarioCongestionPricingBinarySensor(
                         constraint_max = price
                     if price > max_price:
                         max_price = price
-            constraint_avg = constraint_total / constraint_count if constraint_count > 0 else 0.0
+            constraint_avg = (
+                constraint_total / constraint_count if constraint_count > 0 else 0.0
+            )
             constraint_details.append(
                 {
                     "constraint": constraint_name,
@@ -626,9 +622,7 @@ class OntarioIntertieArbitrageBinarySensor(
             return None
 
         lmp_values = [
-            lmp.lmp_mwh
-            for lmp in data.intertie_lmp.lmp_data
-            if lmp.lmp_mwh is not None
+            lmp.lmp_mwh for lmp in data.intertie_lmp.lmp_data if lmp.lmp_mwh is not None
         ]
         if not lmp_values or len(lmp_values) < 2:
             return False
@@ -648,9 +642,7 @@ class OntarioIntertieArbitrageBinarySensor(
         if not data or not data.intertie_lmp:
             return None
         lmp_values = [
-            lmp.lmp_mwh
-            for lmp in data.intertie_lmp.lmp_data
-            if lmp.lmp_mwh is not None
+            lmp.lmp_mwh for lmp in data.intertie_lmp.lmp_data if lmp.lmp_mwh is not None
         ]
         if not lmp_values:
             return None
@@ -662,9 +654,7 @@ class OntarioIntertieArbitrageBinarySensor(
             if point not in latest_by_point or sort_key > latest_by_point[point][0]:
                 latest_by_point[point] = (sort_key, lmp.lmp_mwh)
         # Create a dict of latest prices
-        latest_prices = {
-            point: price for point, (_, price) in latest_by_point.items()
-        }
+        latest_prices = {point: price for point, (_, price) in latest_by_point.items()}
         return {
             "intertie_lmp_max": round(max(lmp_values), 2),
             "intertie_lmp_min": round(min(lmp_values), 2),
@@ -689,8 +679,17 @@ class OntarioDemandAnomalyBinarySensor(
         super().__init__(coordinator)
         self._attr_unique_id = f"{DOMAIN}_demand_anomaly"
         self._attr_translation_key = "demand_anomaly"
-        # Initialize rolling demand history
-        self._recent_total_demand: deque[float] = deque(maxlen=DEFAULT_DEMAND_HISTORY_SIZE)
+        # Rolling demand history (total Ontario demand, one entry per IESO
+        # 5-minute interval) used for anomaly detection.
+        self._recent_total_demand: deque[float] = deque(
+            maxlen=DEFAULT_DEMAND_HISTORY_SIZE
+        )
+        # Timestamp of the interval currently held in the history tail / cached
+        # result. ``is_on`` is invoked several times per HA state write (state,
+        # icon, attributes) so we must append at most once per new interval and
+        # cache the computed result to avoid polluting the rolling median.
+        self._last_demand_ts: datetime | None = None
+        self._last_anomaly_result: bool = False
 
     @property
     def name(self) -> str:
@@ -704,32 +703,37 @@ class OntarioDemandAnomalyBinarySensor(
         if not data or not data.demand_zonal:
             return None
 
-        # Calculate total demand across all zones
-        total_demand = sum(
-            zone_data.demand_mw
-            for zone_data in data.demand_zonal.demand_data
-        )
+        # All zone entries for the latest interval share the same timestamp.
+        demand_data = data.demand_zonal.demand_data
+        latest_ts = demand_data[0].timestamp if demand_data else None
 
-        # Add current demand to history (but we will check against previous values)
-        # We need at least some history to compute a meaningful median
+        # Return the cached result for the interval we already evaluated, so
+        # repeated calls (state, icon, attributes) don't re-append duplicates.
+        if latest_ts is not None and latest_ts == self._last_demand_ts:
+            return self._last_anomaly_result
+
+        # Calculate total demand across all zones for this new interval.
+        total_demand = sum(z.demand_mw for z in demand_data)
+
         if len(self._recent_total_demand) < 5:
-            # Not enough history yet, add current value and return False
+            # Not enough history yet: record this interval and report no anomaly.
             self._recent_total_demand.append(total_demand)
+            self._last_demand_ts = latest_ts
+            self._last_anomaly_result = False
             return False
 
-        # Compute median of previous values (excluding current)
+        # Median of previous intervals (current not yet in history).
         sorted_previous = sorted(self._recent_total_demand)
         median_previous = sorted_previous[len(sorted_previous) // 2]
 
-        # Check if current demand is above threshold percent of median
-        is_anomaly = (
-            total_demand
-            > median_previous * (1 + DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT / 100.0)
+        is_anomaly = total_demand > median_previous * (
+            1 + DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT / 100.0
         )
 
-        # Add current demand to history for next check
+        # Record this interval for future comparisons.
         self._recent_total_demand.append(total_demand)
-
+        self._last_demand_ts = latest_ts
+        self._last_anomaly_result = is_anomaly
         return is_anomaly
 
     @property
@@ -744,8 +748,7 @@ class OntarioDemandAnomalyBinarySensor(
         if not data or not data.demand_zonal:
             return None
         total_demand = sum(
-            zone_data.demand_mw
-            for zone_data in data.demand_zonal.demand_data
+            zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
         )
         # Compute median of recent history (including current if we have added it)
         # We'll compute median of the history deque
