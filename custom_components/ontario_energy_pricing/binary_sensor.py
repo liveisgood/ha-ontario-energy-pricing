@@ -23,7 +23,6 @@ from .const import (
     DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
     DEFAULT_DEMAND_HISTORY_SIZE,
     DEFAULT_OUTAGE_CAPACITY_THRESHOLD,
-    DEFAULT_OUTAGE_COUNT_THRESHOLD,
     DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD,
     DEFAULT_SHADOW_PRICE_MAX_THRESHOLD,
     DOMAIN,
@@ -130,10 +129,14 @@ class OntarioCheapestHoursBinarySensor(
 class OntarioNegativePriceSensor(
     CoordinatorEntity[OntarioEnergyPricingCoordinator], BinarySensorEntity
 ):
-    """Binary sensor: ON when LMP price is negative."""
+    """Binary sensor: ON when LMP price is negative.
+
+    A negative price is an *opportunity* to consume (you get paid to use
+    electricity), not a problem — so this sensor uses no device class and
+    shows as plain On/Off rather than OK/Problem.
+    """
 
     _attr_has_entity_name = True
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the sensor."""
@@ -610,10 +613,13 @@ class OntarioCongestionPricingBinarySensor(
 class OntarioIntertieArbitrageBinarySensor(
     CoordinatorEntity[OntarioEnergyPricingCoordinator], BinarySensorEntity
 ):
-    """Binary sensor: ON when intertie arbitrage opportunity exists."""
+    """Binary sensor: ON when an intertie arbitrage opportunity exists.
+
+    A price spread between interties is an *opportunity*, not a problem —
+    so this sensor uses no device class and shows as plain On/Off.
+    """
 
     _attr_has_entity_name = True
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the sensor."""
@@ -681,10 +687,13 @@ class OntarioIntertieArbitrageBinarySensor(
 class OntarioDemandAnomalyBinarySensor(
     CoordinatorEntity[OntarioEnergyPricingCoordinator], BinarySensorEntity
 ):
-    """Binary sensor: ON when demand anomaly is detected (unexpected high demand)."""
+    """Binary sensor: ON when a demand anomaly is detected (unexpected high demand).
+
+    This is an observation/condition alert, not a problem with the user's
+    setup — so it uses no device class and shows as plain On/Off.
+    """
 
     _attr_has_entity_name = True
-    _attr_device_class = BinarySensorDeviceClass.PROBLEM
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the sensor."""
