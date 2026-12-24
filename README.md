@@ -94,13 +94,6 @@ Track real-time Ontario electricity rates in Home Assistant with smart schedulin
 | `sensor.ontario_energy_pricing_demand_zonal_toronto` | Toronto zone demand | MW |
 | `sensor.ontario_energy_pricing_demand_zonal_ottawa` | Ottawa zone demand | MW |
 
-### VG Forecast (Variable Generation)
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_vg_forecast_solar` | Solar forecast (current hour) | MW |
-| `sensor.ontario_energy_pricing_vg_forecast_wind` | Wind forecast (current hour) | MW |
-| `sensor.ontario_energy_pricing_vg_forecast_total` | Total VG forecast | MW |
-
 ### Binary Sensors (Automation Triggers)
 | Entity | Triggers ON When | Use Case |
 |--------|------------------|----------|
@@ -389,7 +382,6 @@ service: ontario_energy_pricing.refresh
 | Global Adjustment | Monthly GA rate | `GlobalAdjustment` |
 | Predispatch | Today's 24h forecast | `PredispHourlyOntarioZonalPrice` |
 | Day-Ahead | Tomorrow's 24h forecast | `DAHourlyOntarioZonalPrice` |
-| VG Forecast | Solar/wind forecast | `VGForecastSummary` |
 | Gen Output | Real-time fuel mix | `GenOutputbyFuelHourly` |
 | Shadow Prices | Transmission constraint shadow prices | `RealtimeConstrShadowPrices` |
 | Tx Outages | Today's transmission outages | `TxOutagesTodayAll` |
@@ -431,19 +423,18 @@ custom_components/ontario_energy_pricing/
 ├── config_flow.py           # Setup + options flow (location dropdown, cheapest windows)
 ├── const.py                 # Constants, zone mapping, location options
 ├── coordinator.py           # Data coordinator (all IESO feeds)
-├── sensor.py                # 35 sensors (4 core + 31 new)
+├── sensor.py                # Price and forecast sensors
 ├── binary_sensor.py         # 7 binary sensors
 ├── ieso_lmp.py              # Zone-aware LMP client
 ├── ieso_ga.py               # Global Adjustment client
 ├── ieso_predispatch.py      # Forecast client
-├── ieso_vg_forecast.py      # Solar/wind forecast client
 ├── ieso_gen_output.py       # Fuel mix client
 ├── ieso_shadow_prices.py    # Shadow prices client
 ├── ieso_tx_outages.py       # Tx outages client
 ├── ieso_demand_zonal.py     # Demand zonal client
 ├── ieso_intertie_lmp.py     # Intertie LMP client
 ├── ieso_reserves.py         # Reserve prices client
-├── models.py                # Data models (VG forecast, fuel mix, thresholds)
+├── models.py                # Data models (LMP, GA, fuel mix, forecasts)
 ├── exceptions.py            # Custom exceptions
 ├── strings.json             # UI strings
 ├── translations/en.json     # English translations
@@ -459,12 +450,10 @@ custom_components/ontario_energy_pricing/
 python3 -m pytest tests/test_sensor.py tests/test_ieso_lmp.py tests/test_binary_sensors.py tests/test_shadow_prices.py tests/test_tx_outages.py tests/test_demand_zonal.py tests/test_models.py tests/test_const.py -v
 ```
 
-Tests cover (76 tests passing):
+Tests cover:
 - Location normalization (Toronto/London/Hamilton bug regression)
 - Zone mapping for 65 Ontario cities
-- VG forecast probability calculations
 - Fuel mix carbon intensity
-- Price threshold logic
 - Binary sensor logic for all sensor types
 - New client parsing and data structures
 
