@@ -19,8 +19,8 @@ rules:
     status: done
     comment: Full config flow with options flow, reconfigure step, and unique ID
   data-description:
-    status: done
-    comment: Uses data_description in translations for location field
+    status: todo
+    comment: Configuration fields have labels but no data_description entries in strings.json
   data_entry:
     status: done
     comment: Uses ConfigEntry.data for location and admin_fee
@@ -70,7 +70,7 @@ rules:
     comment: Proper async_unload_entry implementation
   docs-configuration-parameters:
     status: done
-    comment: All config parameters documented (location, admin_fee)
+    comment: Config and options parameters documented (location, admin_fee, advisory thresholds)
   docs-installation-parameters:
     status: done
     comment: Admin fee parameter documented

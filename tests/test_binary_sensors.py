@@ -20,6 +20,24 @@ from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
     IESOHourlyShadowPrice,
     IESOShadowPricesData,
 )
+from custom_components.ontario_energy_pricing.ieso_intertie_lmp import (
+    IESOIntertieLMP,
+    IESOIntertieLMPData,
+)
+from custom_components.ontario_energy_pricing.ieso_tx_outages import (
+    IESOTxOutage,
+    IESOTxOutagesData,
+)
+from custom_components.ontario_energy_pricing.const import (
+    CONF_ARBITRAGE_SPREAD_THRESHOLD,
+    CONF_BINDING_CONSTRAINTS_THRESHOLD,
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    CONF_DEMAND_HISTORY_SIZE,
+    CONF_OUTAGE_CAPACITY_THRESHOLD,
+    CONF_OUTAGE_COUNT_THRESHOLD,
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
+    CONF_SHADOW_PRICE_MAX_THRESHOLD,
+)
 
 
 def _make_forecast(
@@ -51,10 +69,58 @@ def _make_forecast(
     )
 
 
-def _make_coordinator(data: object) -> SimpleNamespace:
+def _make_coordinator(
+    data: object, thresholds: dict[str, object] | None = None
+) -> SimpleNamespace:
     """Build a minimal coordinator exposing data and an HA timezone."""
     hass = SimpleNamespace(config=SimpleNamespace(time_zone="America/Toronto"))
-    return SimpleNamespace(data=data, hass=hass)
+    coordinator = SimpleNamespace(data=data, hass=hass)
+    if thresholds is not None:
+        coordinator.thresholds = thresholds
+    return coordinator
+
+
+def _make_intertie_data(prices: list[float]) -> IESOIntertieLMPData:
+    """Build intertie LMP data with one distinct point per price."""
+    return IESOIntertieLMPData(
+        delivery_date="2026-01-15",
+        delivery_hour=1,
+        created_at=datetime(2026, 1, 15),
+        lmp_data=[
+            IESOIntertieLMP(
+                intertie_point=f"POINT{i}",
+                delivery_date="2026-01-15",
+                delivery_hour=1,
+                interval=1,
+                lmp_mwh=price,
+                flag="",
+            )
+            for i, price in enumerate(prices)
+        ],
+    )
+
+
+def _make_outages(capacity_mw: float, count: int = 1) -> IESOTxOutagesData:
+    """Build tx outage data with count active outages of equal capacity."""
+    return IESOTxOutagesData(
+        delivery_date="2026-01-15",
+        created_at=datetime(2026, 1, 15),
+        outages=[
+            IESOTxOutage(
+                equipment_name=f"LINE{i}",
+                equipment_type="Line",
+                zone="TORONTO",
+                start_date="2026-01-15",
+                start_time="",
+                end_date="2026-01-15",
+                end_time="",
+                status="IMPL",
+                reason="",
+                capacity_mw=capacity_mw,
+            )
+            for i in range(count)
+        ],
+    )
 
 
 def _make_shadow_data(
@@ -421,6 +487,206 @@ def test_rolling_price_history_in_coordinator() -> None:
     assert "deque" in code, "Should import deque for rolling history"
     assert "recent_prices" in code, "Should have recent_prices attribute"
     assert "maxlen=27" in code, "Should have 27-interval history (~2 hours)"
+
+
+def test_grid_stressed_uses_configured_outage_capacity_threshold() -> None:
+    """Configured outage capacity threshold controls the grid-stress signal."""
+    data = SimpleNamespace(
+        current_lmp_kwh=1.0,
+        fuel_mix=None,
+        tx_outages=_make_outages(600.0),
+        shadow_prices=None,
+        intertie_lmp=None,
+    )
+    assert (
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
+        is True
+    )
+    configured = binary_sensor.OntarioGridStressedSensor(
+        _make_coordinator(data, {CONF_OUTAGE_CAPACITY_THRESHOLD: 700.0})
+    )
+    assert configured.is_on is False
+
+
+def test_grid_stressed_uses_configured_outage_count_threshold() -> None:
+    """Configured outage count threshold controls the grid-stress signal."""
+    data = SimpleNamespace(
+        current_lmp_kwh=1.0,
+        fuel_mix=None,
+        tx_outages=_make_outages(1.0, count=6),
+        shadow_prices=None,
+        intertie_lmp=None,
+    )
+    assert (
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
+        is True
+    )
+    configured = binary_sensor.OntarioGridStressedSensor(
+        _make_coordinator(data, {CONF_OUTAGE_COUNT_THRESHOLD: 10})
+    )
+    assert configured.is_on is False
+
+
+def test_grid_stressed_uses_configured_shadow_price_average_threshold() -> None:
+    """Configured shadow-price average threshold controls the grid-stress signal."""
+    shadow_data = _make_shadow_data({"C1": {1: 8.0}})
+    data = SimpleNamespace(
+        current_lmp_kwh=1.0,
+        fuel_mix=None,
+        tx_outages=None,
+        shadow_prices=shadow_data,
+        intertie_lmp=None,
+    )
+    assert (
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
+        is False
+    )
+    configured = binary_sensor.OntarioGridStressedSensor(
+        _make_coordinator(data, {CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: 5.0})
+    )
+    assert configured.is_on is True
+
+
+def test_grid_stressed_uses_configured_arbitrage_spread_threshold() -> None:
+    """Configured arbitrage spread threshold controls the grid-stress signal."""
+    data = SimpleNamespace(
+        current_lmp_kwh=1.0,
+        fuel_mix=None,
+        tx_outages=None,
+        shadow_prices=None,
+        intertie_lmp=_make_intertie_data([100.0, 110.0]),
+    )
+    assert (
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
+        is False
+    )
+    configured = binary_sensor.OntarioGridStressedSensor(
+        _make_coordinator(data, {CONF_ARBITRAGE_SPREAD_THRESHOLD: 5.0})
+    )
+    assert configured.is_on is True
+
+
+@pytest.mark.parametrize(
+    "thresholds",
+    [
+        {CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: 5.0},
+        {CONF_SHADOW_PRICE_MAX_THRESHOLD: 5.0},
+        {CONF_BINDING_CONSTRAINTS_THRESHOLD: 0},
+    ],
+)
+def test_congestion_pricing_uses_configured_thresholds(
+    thresholds: dict[str, object],
+) -> None:
+    """Each congestion threshold can lower the alert trigger."""
+    shadow_data = _make_shadow_data({"C1": {1: 6.0}})
+    data = SimpleNamespace(shadow_prices=shadow_data)
+    assert (
+        binary_sensor.OntarioCongestionPricingBinarySensor(
+            _make_coordinator(data)
+        ).is_on
+        is False
+    )
+    configured = binary_sensor.OntarioCongestionPricingBinarySensor(
+        _make_coordinator(data, thresholds)
+    )
+    assert configured.is_on is True
+
+
+def test_congestion_pricing_configured_threshold_can_suppress_alert() -> None:
+    """A more permissive binding-constraint threshold suppresses the alert."""
+    shadow_data = _make_shadow_data(
+        {"C1": {1: 0.5}, "C2": {1: 0.5}, "C3": {1: 0.5}, "C4": {1: 0.5}}
+    )
+    data = SimpleNamespace(shadow_prices=shadow_data)
+    assert (
+        binary_sensor.OntarioCongestionPricingBinarySensor(
+            _make_coordinator(data)
+        ).is_on
+        is True
+    )
+    configured = binary_sensor.OntarioCongestionPricingBinarySensor(
+        _make_coordinator(data, {CONF_BINDING_CONSTRAINTS_THRESHOLD: 10})
+    )
+    assert configured.is_on is False
+
+
+def test_intertie_arbitrage_uses_configured_spread_threshold() -> None:
+    """Configured arbitrage spread threshold controls the arbitrage sensor."""
+    data = SimpleNamespace(intertie_lmp=_make_intertie_data([100.0, 110.0]))
+    assert (
+        binary_sensor.OntarioIntertieArbitrageBinarySensor(
+            _make_coordinator(data)
+        ).is_on
+        is False
+    )
+    configured = binary_sensor.OntarioIntertieArbitrageBinarySensor(
+        _make_coordinator(data, {CONF_ARBITRAGE_SPREAD_THRESHOLD: 5.0})
+    )
+    assert configured.is_on is True
+    attrs = configured.extra_state_attributes
+    assert attrs is not None
+    assert attrs["arbitrage_spread_threshold"] == 5.0
+
+
+def _feed_demand_intervals(
+    sensor: binary_sensor.OntarioDemandAnomalyBinarySensor, totals: list[float]
+) -> list[bool | None]:
+    """Feed total demand values through the sensor and collect is_on results."""
+    results: list[bool | None] = []
+    base = sensor.coordinator.data
+    for minute, total in enumerate(totals):
+        sensor.coordinator.data = SimpleNamespace(
+            demand_zonal=IESODemandZonalData(
+                demand_data=[
+                    IESODemandZoneData(
+                        zone="TORONTO",
+                        timestamp=datetime(2026, 1, 15, 12, minute),
+                        demand_mw=total,
+                    )
+                ]
+            )
+        )
+        results.append(sensor.is_on)
+    sensor.coordinator.data = base
+    return results
+
+
+def test_demand_anomaly_uses_configured_threshold_percent() -> None:
+    """Configured anomaly percentage changes the detection baseline."""
+    totals = [90.0, 100.0, 110.0, 120.0, 130.0, 125.0]
+    default_sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(SimpleNamespace(demand_zonal=None))
+    )
+    assert _feed_demand_intervals(default_sensor, totals)[-1] is False
+
+    configured_sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(demand_zonal=None),
+            {CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: 10.0},
+        )
+    )
+    assert _feed_demand_intervals(configured_sensor, totals)[-1] is True
+    attrs = configured_sensor.extra_state_attributes
+    assert attrs is not None
+    assert attrs["demand_anomaly_threshold_percent"] == 10.0
+
+
+def test_demand_anomaly_uses_configured_history_size() -> None:
+    """Configured history size sets the rolling demand window length."""
+    default_sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(SimpleNamespace(demand_zonal=None))
+    )
+    assert default_sensor._recent_total_demand.maxlen == 27
+
+    configured_sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(demand_zonal=None),
+            {CONF_DEMAND_HISTORY_SIZE: 6},
+        )
+    )
+    assert configured_sensor._recent_total_demand.maxlen == 6
+    _feed_demand_intervals(configured_sensor, [100.0] * 7)
+    assert len(configured_sensor._recent_total_demand) == 6
 
 
 if __name__ == "__main__":

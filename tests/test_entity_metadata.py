@@ -20,7 +20,11 @@ from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
 )
-from homeassistant.components.sensor import SensorEntity, SensorStateClass
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
 
 from custom_components.ontario_energy_pricing import binary_sensor, sensor
 from custom_components.ontario_energy_pricing.const import (
@@ -37,6 +41,10 @@ STRINGS_JSON = COMPONENT_DIR / "strings.json"
 EN_JSON = COMPONENT_DIR / "translations" / "en.json"
 
 PRICE_UNIT = "¢/kWh"
+PERCENT_UNIT = "%"
+CARBON_INTENSITY_UNIT = "gCO2/kWh"
+SHADOW_PRICE_UNIT = "$/MWh"
+POWER_UNIT = "MW"
 EXPECTED_DISPLAY_PRECISION = 2
 CHEAPEST_WINDOW = {"name": "Pool Pump", "window_hours": 8}
 
@@ -46,36 +54,144 @@ SENSOR_SPECS = [
         "cls": sensor.OntarioCurrentLMPSensor,
         "icon": "mdi:lightning-bolt",
         "unique_id": f"{DOMAIN}_current_lmp",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
     },
     {
         "key": "hour_average_lmp",
         "cls": sensor.OntarioHourAverageLMPSensor,
         "icon": "mdi:chart-line",
         "unique_id": f"{DOMAIN}_hour_average_lmp",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
     },
     {
         "key": "global_adjustment",
         "cls": sensor.OntarioGlobalAdjustmentSensor,
         "icon": "mdi:cash",
         "unique_id": f"{DOMAIN}_global_adjustment",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
     },
     {
         "key": "total_rate",
         "cls": sensor.OntarioTotalRateSensor,
         "icon": "mdi:scale-balance",
         "unique_id": f"{DOMAIN}_total_rate",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
     },
     {
         "key": "forecast_today",
         "cls": sensor.OntarioForecastTodaySensor,
         "icon": "mdi:weather-sunny",
         "unique_id": f"{DOMAIN}_forecast_today",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
     },
     {
         "key": "forecast_tomorrow",
         "cls": sensor.OntarioForecastTomorrowSensor,
         "icon": "mdi:weather-partly-cloudy",
         "unique_id": f"{DOMAIN}_forecast_tomorrow",
+        "unit": PRICE_UNIT,
+        "device_class": None,
+        "precision": EXPECTED_DISPLAY_PRECISION,
+    },
+    {
+        "key": "renewable_percentage",
+        "cls": sensor.OntarioRenewablePercentageSensor,
+        "icon": "mdi:leaf",
+        "unique_id": f"{DOMAIN}_renewable_percentage",
+        "unit": PERCENT_UNIT,
+        "device_class": None,
+        "precision": 1,
+    },
+    {
+        "key": "carbon_intensity",
+        "cls": sensor.OntarioCarbonIntensitySensor,
+        "icon": "mdi:molecule-co2",
+        "unique_id": f"{DOMAIN}_carbon_intensity",
+        "unit": CARBON_INTENSITY_UNIT,
+        "device_class": None,
+        "precision": 1,
+    },
+    {
+        "key": "shadow_price_max",
+        "cls": sensor.OntarioShadowPriceMaxSensor,
+        "icon": "mdi:cash-multiple",
+        "unique_id": f"{DOMAIN}_shadow_price_max",
+        "unit": SHADOW_PRICE_UNIT,
+        "device_class": None,
+        "precision": 2,
+    },
+    {
+        "key": "shadow_price_avg",
+        "cls": sensor.OntarioShadowPriceAvgSensor,
+        "icon": "mdi:chart-line-variant",
+        "unique_id": f"{DOMAIN}_shadow_price_avg",
+        "unit": SHADOW_PRICE_UNIT,
+        "device_class": None,
+        "precision": 2,
+    },
+    {
+        "key": "binding_constraints",
+        "cls": sensor.OntarioBindingConstraintsSensor,
+        "icon": "mdi:transmission-tower",
+        "unique_id": f"{DOMAIN}_binding_constraints",
+        "unit": None,
+        "device_class": None,
+        "precision": 0,
+    },
+    {
+        "key": "intertie_lmp",
+        "cls": sensor.OntarioIntertieLMPSensor,
+        "icon": "mdi:swap-horizontal",
+        "unique_id": f"{DOMAIN}_intertie_lmp",
+        "unit": SHADOW_PRICE_UNIT,
+        "device_class": None,
+        "precision": 2,
+    },
+    {
+        "key": "total_demand",
+        "cls": sensor.OntarioTotalDemandSensor,
+        "icon": "mdi:gauge",
+        "unique_id": f"{DOMAIN}_total_demand",
+        "unit": POWER_UNIT,
+        "device_class": SensorDeviceClass.POWER,
+        "precision": 1,
+    },
+    {
+        "key": "zonal_demand",
+        "cls": sensor.OntarioZonalDemandSensor,
+        "icon": "mdi:map-marker-radius",
+        "unique_id": f"{DOMAIN}_zonal_demand",
+        "unit": POWER_UNIT,
+        "device_class": SensorDeviceClass.POWER,
+        "precision": 1,
+    },
+    {
+        "key": "outage_count",
+        "cls": sensor.OntarioOutageCountSensor,
+        "icon": "mdi:power-plug-off",
+        "unique_id": f"{DOMAIN}_outage_count",
+        "unit": None,
+        "device_class": None,
+        "precision": 0,
+    },
+    {
+        "key": "outage_capacity_impact",
+        "cls": sensor.OntarioOutageCapacityImpactSensor,
+        "icon": "mdi:flash",
+        "unique_id": f"{DOMAIN}_outage_capacity_impact",
+        "unit": POWER_UNIT,
+        "device_class": SensorDeviceClass.POWER,
+        "precision": 1,
     },
 ]
 
@@ -187,23 +303,48 @@ class TestSensorMetadata:
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
     def test_unit_and_state_class(self, spec: dict[str, Any]) -> None:
         entity = _instantiate(spec)
-        assert entity._attr_native_unit_of_measurement == PRICE_UNIT
-        assert entity.unit_of_measurement == PRICE_UNIT
+        assert entity._attr_native_unit_of_measurement == spec["unit"]
+        assert entity.unit_of_measurement == spec["unit"]
         assert entity.state_class == SensorStateClass.MEASUREMENT
 
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
-    def test_no_device_class(self, spec: dict[str, Any]) -> None:
-        # ¢/kWh is not an ISO 4217 currency, so no device class may be set.
+    def test_device_class(self, spec: dict[str, Any]) -> None:
+        # ¢/kWh is not an ISO 4217 currency, and composite units such as
+        # "$/MWh" or "gCO2/kWh" have no device class; only the MW demand and
+        # outage-capacity sensors declare SensorDeviceClass.POWER.
         entity = _instantiate(spec)
-        assert entity.device_class is None
-        assert getattr(entity, "_attr_device_class", None) is None
+        assert entity.device_class == spec["device_class"]
+        assert getattr(entity, "_attr_device_class", None) == spec["device_class"]
+        if spec["device_class"] is not None:
+            assert isinstance(entity.device_class, SensorDeviceClass)
 
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
     def test_suggested_display_precision(self, spec: dict[str, Any]) -> None:
         entity = _instantiate(spec)
         precision = _entity_attr(entity, "suggested_display_precision")
         assert isinstance(precision, int)
-        assert precision == EXPECTED_DISPLAY_PRECISION
+        assert precision == spec["precision"]
+
+    def test_price_sensors_keep_price_metadata(self) -> None:
+        """The original six price/forecast sensors keep their ¢/kWh metadata."""
+        price_keys = {
+            "current_lmp",
+            "hour_average_lmp",
+            "global_adjustment",
+            "total_rate",
+            "forecast_today",
+            "forecast_tomorrow",
+        }
+        for spec in SENSOR_SPECS:
+            if spec["key"] not in price_keys:
+                continue
+            entity = _instantiate(spec)
+            assert entity.unit_of_measurement == PRICE_UNIT
+            assert entity.device_class is None
+            assert (
+                _entity_attr(entity, "suggested_display_precision")
+                == EXPECTED_DISPLAY_PRECISION
+            )
 
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
     def test_icon(self, spec: dict[str, Any]) -> None:
@@ -376,7 +517,7 @@ class TestRegistration:
     """The setup entry points register every audited entity class."""
 
     @pytest.mark.asyncio
-    async def test_sensor_setup_registers_all_six_entities(self) -> None:
+    async def test_sensor_setup_registers_all_entities(self) -> None:
         coordinator = _make_coordinator()
         entry = SimpleNamespace(
             entry_id="test_entry", data={}, runtime_data=coordinator

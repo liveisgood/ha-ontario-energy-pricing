@@ -34,7 +34,7 @@ The current DeepSeek Harness scratch baseline uses a minimal Home Assistant stub
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/ha-stub /tmp/oep-venv/bin/python -m pytest tests/ -q -p no:cacheprovider
 ```
 
-Expected baseline on the current code: 242 passed, 6 errors, 0 failed. The six errors are setup errors in `tests/test_config_flow.py` because the stub has neither Home Assistant's `hass` fixture nor `enable_custom_integrations`. Do not add fake fixtures to make those pass. Verify config-flow behaviour only in a real Home Assistant test environment with the full requirements.
+Expected baseline on the current code: 346 passed, 6 errors, 0 failed. The six errors are setup errors in `tests/test_config_flow.py` because the stub has neither Home Assistant's `hass` fixture nor `enable_custom_integrations`. Do not add fake fixtures to make those pass. Verify config-flow behaviour only in a real Home Assistant test environment with the full requirements.
 
 If the scratch stub or virtual environment is missing, install the full requirements and use that instead. Report the exact command and result; do not claim a passing suite when setup errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
 
@@ -42,6 +42,7 @@ If the scratch stub or virtual environment is missing, install the full requirem
 
 - The sensor metadata matrix in `tests/test_entity_metadata.py` must be updated whenever sensor or binary sensor metadata changes.
 - Price sensors use `¢/kWh` with the measurement state class and no device class.
+- Grid-condition sensors subclass `OntarioGridDataSensor` rather than the price base class and declare their own unit, display precision, icon, and optional device class. Only the MW demand and outage-capacity sensors use `SensorDeviceClass.POWER`.
 - Binary sensors use `BinarySensorDeviceClass.PROBLEM` only for genuine problem alerts.
 - Binary sensors currently override `name` with literal English text to keep entity IDs stable. Do not remove those overrides casually; it needs an entity registry migration first, and `quality_scale.yaml` records this as an open item.
 - Sensor unique IDs use their `translation_key`. Cheapest-hours binary sensors include the configured window name in their unique ID.
@@ -51,7 +52,8 @@ If the scratch stub or virtual environment is missing, install the full requirem
 
 ## Product constraints
 
-- There is no reserve feed. Fuel mix, carbon, shadow prices, intertie prices, and demand data are used internally for advisory signals, not exposed as standalone sensors.
+- There is no reserve feed. Fuel mix, carbon, shadow prices, intertie prices, demand, and outage data are exposed as standalone grid-condition sensors and also feed the advisory binary sensors.
+- The advisory binary-sensor thresholds are configurable through the options flow. `const.py` `THRESHOLD_DEFAULTS` and `THRESHOLD_BOUNDS` are the source of truth: every option needs a label in both `strings.json` and `translations/en.json` and is checked by `tests/test_translations.py`.
 - There is no dedicated price-threshold binary sensor; users combine `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger.
 - The integration is a single config entry. One location maps to one IESO zone.
 - The total rate includes LMP, Global Adjustment, and the configured admin fee only. Taxes, delivery, and other bill charges are excluded.

@@ -171,6 +171,94 @@ def test_hyphen_and_extra_whitespace_normalization():
     assert get_zone_from_location("blue-mountains") == "WEST"
 
 
+THRESHOLD_KEY_TO_DEFAULT = {
+    "CONF_OUTAGE_CAPACITY_THRESHOLD": "DEFAULT_OUTAGE_CAPACITY_THRESHOLD",
+    "CONF_OUTAGE_COUNT_THRESHOLD": "DEFAULT_OUTAGE_COUNT_THRESHOLD",
+    "CONF_SHADOW_PRICE_AVERAGE_THRESHOLD": "DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD",
+    "CONF_SHADOW_PRICE_MAX_THRESHOLD": "DEFAULT_SHADOW_PRICE_MAX_THRESHOLD",
+    "CONF_BINDING_CONSTRAINTS_THRESHOLD": "DEFAULT_BINDING_CONSTRAINTS_THRESHOLD",
+    "CONF_ARBITRAGE_SPREAD_THRESHOLD": "DEFAULT_ARBITRAGE_SPREAD_THRESHOLD",
+    "CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT": "DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT",
+    "CONF_DEMAND_HISTORY_SIZE": "DEFAULT_DEMAND_HISTORY_SIZE",
+}
+
+EXPECTED_THRESHOLD_OPTION_KEYS = {
+    "CONF_OUTAGE_CAPACITY_THRESHOLD": "outage_capacity_threshold",
+    "CONF_OUTAGE_COUNT_THRESHOLD": "outage_count_threshold",
+    "CONF_SHADOW_PRICE_AVERAGE_THRESHOLD": "shadow_price_average_threshold",
+    "CONF_SHADOW_PRICE_MAX_THRESHOLD": "shadow_price_max_threshold",
+    "CONF_BINDING_CONSTRAINTS_THRESHOLD": "binding_constraints_threshold",
+    "CONF_ARBITRAGE_SPREAD_THRESHOLD": "arbitrage_spread_threshold",
+    "CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT": "demand_anomaly_threshold_percent",
+    "CONF_DEMAND_HISTORY_SIZE": "demand_history_size",
+}
+
+
+def test_threshold_option_keys_are_stable():
+    """Every threshold default has a stable, documented option key."""
+    for name, expected in EXPECTED_THRESHOLD_OPTION_KEYS.items():
+        assert name in namespace, f"{name} is missing from const.py"
+        assert namespace[name] == expected
+
+
+def test_all_threshold_defaults_are_exposed_and_bounded():
+    """Every DEFAULT_* threshold has an option key, a default entry and bounds."""
+    defaults = namespace.get("THRESHOLD_DEFAULTS")
+    bounds = namespace.get("THRESHOLD_BOUNDS")
+    assert isinstance(defaults, dict)
+    assert isinstance(bounds, dict)
+    for conf_name, default_name in THRESHOLD_KEY_TO_DEFAULT.items():
+        assert conf_name in namespace, f"{conf_name} is missing from const.py"
+        assert default_name in namespace, f"{default_name} is missing from const.py"
+        key = namespace[conf_name]
+        default = namespace[default_name]
+        assert key in defaults, f"{key} missing from THRESHOLD_DEFAULTS"
+        assert defaults[key] == default, f"{key} default mismatch"
+        assert key in bounds, f"{key} missing from THRESHOLD_BOUNDS"
+        low, high = bounds[key]
+        assert low < high, f"{key} bounds must be ordered"
+        assert low <= default <= high, f"{key} default outside its bounds"
+
+
+def test_resolve_thresholds_falls_back_to_defaults():
+    """Missing options preserve the backward-compatible defaults."""
+    resolve_thresholds = namespace["resolve_thresholds"]
+    defaults = namespace["THRESHOLD_DEFAULTS"]
+    assert resolve_thresholds(None) == defaults
+    assert resolve_thresholds({}) == defaults
+    # An unknown/legacy option key must not disturb the resolved defaults.
+    assert resolve_thresholds({"legacy_unknown_option": 123}) == defaults
+
+
+def test_resolve_thresholds_uses_configured_values():
+    """Configured option values override the defaults and keep their types."""
+    resolve_thresholds = namespace["resolve_thresholds"]
+    options = {key: 1 for key in namespace["THRESHOLD_DEFAULTS"]}
+    options["outage_capacity_threshold"] = 750.0
+    options["demand_history_size"] = 36
+    resolved = resolve_thresholds(options)
+    assert resolved["outage_capacity_threshold"] == 750.0
+    assert resolved["demand_history_size"] == 36
+    assert isinstance(resolved["demand_history_size"], int)
+    assert resolved["outage_count_threshold"] == 1
+
+
+def test_resolve_thresholds_rejects_invalid_values():
+    """Out-of-range or non-numeric stored values fall back to the default."""
+    resolve_thresholds = namespace["resolve_thresholds"]
+    defaults = namespace["THRESHOLD_DEFAULTS"]
+    resolved = resolve_thresholds(
+        {
+            "outage_capacity_threshold": -5.0,
+            "arbitrage_spread_threshold": "not-a-number",
+            "demand_history_size": 1,
+        }
+    )
+    assert resolved["outage_capacity_threshold"] == defaults["outage_capacity_threshold"]
+    assert resolved["arbitrage_spread_threshold"] == defaults["arbitrage_spread_threshold"]
+    assert resolved["demand_history_size"] == defaults["demand_history_size"]
+
+
 if __name__ == "__main__":
     # Run tests
     test_known_locations_map_to_correct_zone()

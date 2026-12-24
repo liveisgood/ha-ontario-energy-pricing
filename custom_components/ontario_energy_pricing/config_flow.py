@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import traceback
+from collections.abc import Mapping
 from typing import Any, Final
 
 import voluptuous as vol
@@ -22,6 +23,9 @@ from .const import (
     LOGGER,
     MAX_WINDOW_HOURS,
     MIN_WINDOW_HOURS,
+    THRESHOLD_BOUNDS,
+    THRESHOLD_DEFAULTS,
+    resolve_thresholds,
 )
 
 STEP_USER_DATA_SCHEMA: Final = vol.Schema(
@@ -39,6 +43,21 @@ RECONFIGURE_SCHEMA: Final = vol.Schema(
         vol.Required(CONF_LOCATION): vol.In(LOCATION_OPTIONS),
     }
 )
+
+
+def build_threshold_schema_fields(
+    current: Mapping[str, Any] | None = None,
+) -> dict[object, object]:
+    """Build voluptuous fields for every configurable threshold option."""
+    values = resolve_thresholds(current)
+    fields: dict[object, object] = {}
+    for key, default in THRESHOLD_DEFAULTS.items():
+        low, high = THRESHOLD_BOUNDS[key]
+        coercer = vol.Coerce(int) if isinstance(default, int) else vol.Coerce(float)
+        fields[vol.Optional(key, default=values[key])] = vol.All(
+            coercer, vol.Range(min=low, max=high)
+        )
+    return fields
 
 
 class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -304,6 +323,10 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         self._windows: list[dict[str, Any]] = list(
             config_entry.options.get(CONF_CHEAPEST_WINDOWS, [])
         )
+        # Resolve configurable thresholds with backward-compatible defaults
+        self._thresholds: dict[str, float | int] = resolve_thresholds(
+            config_entry.options
+        )
 
         LOGGER.debug(
             "[OPTIONS_FLOW] Initialized, entry_id=%s, data=%s",
@@ -318,11 +341,18 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         LOGGER.debug("[OPTIONS_FLOW] async_step_init called, user_input=%s", user_input)
 
         if user_input is not None:
-            # Save admin fee and location, then check actions
+            # Preserve configured thresholds (fill defaults when omitted)
+            thresholds = {
+                key: user_input.get(key, self._thresholds[key])
+                for key in THRESHOLD_DEFAULTS
+            }
+            self._thresholds = resolve_thresholds(thresholds)
+            # Save admin fee, location and thresholds, then check actions
             new_options = {
                 CONF_ADMIN_FEE: user_input[CONF_ADMIN_FEE],
                 CONF_LOCATION: user_input[CONF_LOCATION],
                 CONF_CHEAPEST_WINDOWS: self._windows,
+                **self._thresholds,
             }
 
             # If user clicked "add", go to add step
@@ -393,6 +423,7 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
             ): vol.In(LOCATION_OPTIONS),
             vol.Optional("add_window", default=False): bool,
         }
+        schema_dict.update(build_threshold_schema_fields(self._thresholds))
 
         if self._windows:
             schema_dict[vol.Optional("remove_window", default="")] = vol.In(

@@ -23,15 +23,17 @@ except ImportError:  # pragma: no cover - minimal test stubs lack util.dt
     dt_util = None
 
 from .const import (
+    CONF_ARBITRAGE_SPREAD_THRESHOLD,
+    CONF_BINDING_CONSTRAINTS_THRESHOLD,
     CONF_CHEAPEST_WINDOWS,
-    DEFAULT_ARBITRAGE_SPREAD_THRESHOLD,
-    DEFAULT_BINDING_CONSTRAINTS_THRESHOLD,
-    DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
-    DEFAULT_DEMAND_HISTORY_SIZE,
-    DEFAULT_OUTAGE_CAPACITY_THRESHOLD,
-    DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD,
-    DEFAULT_SHADOW_PRICE_MAX_THRESHOLD,
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    CONF_DEMAND_HISTORY_SIZE,
+    CONF_OUTAGE_CAPACITY_THRESHOLD,
+    CONF_OUTAGE_COUNT_THRESHOLD,
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
+    CONF_SHADOW_PRICE_MAX_THRESHOLD,
     DOMAIN,
+    resolve_thresholds,
 )
 from .coordinator import (
     OntarioEnergyPricingCoordinator,
@@ -39,6 +41,11 @@ from .coordinator import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _threshold(coordinator: Any, key: str) -> float | int:
+    """Return a configured threshold with backward-compatible defaults."""
+    return resolve_thresholds(getattr(coordinator, "thresholds", None))[key]
 
 
 def _local_now(hass: HomeAssistant | None) -> datetime:
@@ -354,32 +361,30 @@ class OntarioGridStressedSensor(
         # Signal 4: Price trending up vs recent history (coordinator rolling avg)
         price_trending_up = self._is_price_trending_up(data)
 
-        # Signal 5: High outage capacity impact (>500 MW)
+        # Signal 5: High outage capacity impact (configured threshold)
         outage_capacity_high = False
         if data.tx_outages:
             total_capacity = data.tx_outages.get_total_capacity_impact()
-            outage_capacity_high = total_capacity > DEFAULT_OUTAGE_CAPACITY_THRESHOLD
+            outage_capacity_high = total_capacity > _threshold(
+                self.coordinator, CONF_OUTAGE_CAPACITY_THRESHOLD
+            )
 
-        # Signal 6: High shadow prices (>10 $/MWh average)
+        # Signal 6: High outage count (configured threshold)
+        outage_count_high = False
+        if data.tx_outages:
+            outage_count_high = len(data.tx_outages.get_active_outages()) > _threshold(
+                self.coordinator, CONF_OUTAGE_COUNT_THRESHOLD
+            )
+
+        # Signal 7: High shadow prices (configured average threshold)
         shadow_price_high = False
         if data.shadow_prices:
-            avg_shadow_price = _shadow_price_summary(data.shadow_prices)[
-                "avg_price"
-            ]
-            shadow_price_high = (
-                avg_shadow_price > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
+            avg_shadow_price = _shadow_price_summary(data.shadow_prices)["avg_price"]
+            shadow_price_high = avg_shadow_price > _threshold(
+                self.coordinator, CONF_SHADOW_PRICE_AVERAGE_THRESHOLD
             )
 
-        # Signal 7: High demand anomaly (>20% above recent median)
-        demand_anomaly_high = False
-        if data.demand_zonal:
-            total_demand = sum(
-                zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
-            )
-            # We would need historical data to compute anomaly, but we don't have it here.
-            # For now, we'll skip this signal and rely on the dedicated Demand Anomaly sensor.
-
-        # Signal 8: High intertie spread (>15 $/MWh max spread)
+        # Signal 8: High intertie spread (configured threshold)
         intertie_spread_high = False
         intertie_spread = 0.0
         if data.intertie_lmp:
@@ -390,8 +395,8 @@ class OntarioGridStressedSensor(
             ]
             if lmp_values:
                 intertie_spread = max(lmp_values) - min(lmp_values)
-                intertie_spread_high = (
-                    intertie_spread > DEFAULT_ARBITRAGE_SPREAD_THRESHOLD
+                intertie_spread_high = intertie_spread > _threshold(
+                    self.coordinator, CONF_ARBITRAGE_SPREAD_THRESHOLD
                 )
 
         # Grid stressed if: (gas dominant OR high carbon) AND (low renewable OR price trending up)
@@ -400,7 +405,10 @@ class OntarioGridStressedSensor(
             renewable_low or price_trending_up
         )
         new_condition = (
-            outage_capacity_high or shadow_price_high or intertie_spread_high
+            outage_capacity_high
+            or outage_count_high
+            or shadow_price_high
+            or intertie_spread_high
         )
 
         is_stressed = original_condition or new_condition
@@ -652,9 +660,12 @@ class OntarioCongestionPricingBinarySensor(
         binding_constraints = len(shadow_summary["binding_constraint_names"])
 
         is_high = (
-            shadow_summary["avg_price"] > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
-            or shadow_summary["max_price"] > DEFAULT_SHADOW_PRICE_MAX_THRESHOLD
-            or binding_constraints > DEFAULT_BINDING_CONSTRAINTS_THRESHOLD
+            shadow_summary["avg_price"]
+            > _threshold(self.coordinator, CONF_SHADOW_PRICE_AVERAGE_THRESHOLD)
+            or shadow_summary["max_price"]
+            > _threshold(self.coordinator, CONF_SHADOW_PRICE_MAX_THRESHOLD)
+            or binding_constraints
+            > _threshold(self.coordinator, CONF_BINDING_CONSTRAINTS_THRESHOLD)
         )
 
         return is_high
@@ -720,7 +731,9 @@ class OntarioIntertieArbitrageBinarySensor(
             return False
 
         max_spread = max(lmp_values) - min(lmp_values)
-        return max_spread > DEFAULT_ARBITRAGE_SPREAD_THRESHOLD
+        return max_spread > _threshold(
+            self.coordinator, CONF_ARBITRAGE_SPREAD_THRESHOLD
+        )
 
     @property
     def icon(self) -> str:
@@ -751,6 +764,9 @@ class OntarioIntertieArbitrageBinarySensor(
             "intertie_lmp_max": round(max(lmp_values), 2),
             "intertie_lmp_min": round(min(lmp_values), 2),
             "intertie_lmp_spread": round(max(lmp_values) - min(lmp_values), 2),
+            "arbitrage_spread_threshold": _threshold(
+                self.coordinator, CONF_ARBITRAGE_SPREAD_THRESHOLD
+            ),
             "intertie_points": list(latest_prices.keys()),
             "latest_prices": {
                 point: round(price, 2) for point, price in latest_prices.items()
@@ -777,7 +793,7 @@ class OntarioDemandAnomalyBinarySensor(
         # Rolling demand history (total Ontario demand, one entry per IESO
         # 5-minute interval) used for anomaly detection.
         self._recent_total_demand: deque[float] = deque(
-            maxlen=DEFAULT_DEMAND_HISTORY_SIZE
+            maxlen=int(_threshold(coordinator, CONF_DEMAND_HISTORY_SIZE))
         )
         # Timestamp of the interval currently held in the history tail / cached
         # result. ``is_on`` is invoked several times per HA state write (state,
@@ -821,8 +837,11 @@ class OntarioDemandAnomalyBinarySensor(
         sorted_previous = sorted(self._recent_total_demand)
         median_previous = sorted_previous[len(sorted_previous) // 2]
 
+        anomaly_threshold_percent = _threshold(
+            self.coordinator, CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT
+        )
         is_anomaly = total_demand > median_previous * (
-            1 + DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT / 100.0
+            1 + anomaly_threshold_percent / 100.0
         )
 
         # Record this interval for future comparisons.
@@ -841,7 +860,11 @@ class OntarioDemandAnomalyBinarySensor(
         """Return entity specific state attributes."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.demand_zonal:
-            return None
+            return {
+                "demand_anomaly_threshold_percent": _threshold(
+                    self.coordinator, CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT
+                )
+            }
         total_demand = sum(
             zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
         )
@@ -868,7 +891,9 @@ class OntarioDemandAnomalyBinarySensor(
         return {
             "total_demand_mw": round(total_demand, 1),
             "recent_median_demand_mw": round(median_demand, 1),
-            "demand_anomaly_threshold_percent": DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+            "demand_anomaly_threshold_percent": _threshold(
+                self.coordinator, CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT
+            ),
             "zones": list(data.demand_zonal.get_zones()),
             "demand_by_zone": {
                 zone.zone: round(zone.demand_mw, 1)

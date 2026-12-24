@@ -8,17 +8,47 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
+
+from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
+    IESODemandZonalData,
+    IESODemandZoneData,
+)
+from custom_components.ontario_energy_pricing.ieso_intertie_lmp import (
+    IESOIntertieLMP,
+    IESOIntertieLMPData,
+)
 from custom_components.ontario_energy_pricing.ieso_predispatch import (
     IESOForecastData,
     IESOForecastHour,
 )
+from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
+    IESOConstraintShadowPrice,
+    IESOHourlyShadowPrice,
+    IESOShadowPricesData,
+)
+from custom_components.ontario_energy_pricing.ieso_tx_outages import (
+    IESOTxOutage,
+    IESOTxOutagesData,
+)
+from custom_components.ontario_energy_pricing.models import FuelMixData
 from custom_components.ontario_energy_pricing.sensor import (
+    OntarioBindingConstraintsSensor,
+    OntarioCarbonIntensitySensor,
     OntarioCurrentLMPSensor,
     OntarioForecastTodaySensor,
     OntarioForecastTomorrowSensor,
     OntarioGlobalAdjustmentSensor,
     OntarioHourAverageLMPSensor,
+    OntarioIntertieLMPSensor,
+    OntarioOutageCapacityImpactSensor,
+    OntarioOutageCountSensor,
+    OntarioRenewablePercentageSensor,
+    OntarioShadowPriceAvgSensor,
+    OntarioShadowPriceMaxSensor,
     OntarioTotalRateSensor,
+    OntarioTotalDemandSensor,
+    OntarioZonalDemandSensor,
     async_setup_entry,
 )
 
@@ -41,6 +71,113 @@ def _make_forecast(delivery_date: str = "2026-04-12") -> IESOForecastData:
         delivery_date=delivery_date,
         created_at=datetime(2026, 4, 12, 6, 0, tzinfo=timezone.utc),
         hours=hours,
+    )
+
+
+def _make_fuel_mix() -> FuelMixData:
+    """Build fuel mix data with known totals for sensor assertions."""
+    return FuelMixData(
+        timestamp=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        nuclear_mw=8000.0,
+        hydro_mw=2000.0,
+        wind_mw=500.0,
+        solar_mw=100.0,
+        gas_mw=3000.0,
+        biofuel_mw=50.0,
+        other_mw=50.0,
+    )
+
+
+def _make_shadow_data(
+    constraint_intervals: dict[str, dict[int, float]] | None = None,
+) -> IESOShadowPricesData:
+    """Build shadow price data for hour 1 from {constraint: {interval: price}}."""
+    if constraint_intervals is None:
+        constraint_intervals = {
+            "C1": {1: 0.0, 2: 12.5, 3: 25.0},
+            "C2": {1: 0.0, 2: 5.0, 3: 0.0},
+            "C3": {1: 0.0, 2: 0.0, 3: 0.0},
+        }
+    constraints = {
+        name: IESOConstraintShadowPrice(
+            constraint_name=name,
+            hourly_prices={
+                1: IESOHourlyShadowPrice(hour=1, intervals=intervals)
+            },
+        )
+        for name, intervals in constraint_intervals.items()
+    }
+    return IESOShadowPricesData(
+        delivery_date="2026-04-12",
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        constraints=constraints,
+    )
+
+
+def _make_intertie_data() -> IESOIntertieLMPData:
+    """Build intertie LMP data with two points across two intervals."""
+    def point(name: str, interval: int, lmp_mwh: float) -> IESOIntertieLMP:
+        return IESOIntertieLMP(
+            intertie_point=name,
+            delivery_date="2026-04-12",
+            delivery_hour=14,
+            interval=interval,
+            lmp_mwh=lmp_mwh,
+            flag="",
+        )
+
+    return IESOIntertieLMPData(
+        delivery_date="2026-04-12",
+        delivery_hour=14,
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        lmp_data=[
+            point("EC.MARITIMES_NYSI:LMP", 1, 30.0),
+            point("EC.MARITIMES_NYSI:LMP", 2, 40.0),
+            point("EC.QUEBEC:LMP", 1, 20.0),
+            point("EC.QUEBEC:LMP", 2, 22.0),
+        ],
+    )
+
+
+def _make_demand_data() -> IESODemandZonalData:
+    """Build zonal demand data for one interval across three zones."""
+    ts = datetime(2026, 4, 12, 13, 5, tzinfo=timezone.utc)
+    return IESODemandZonalData(
+        demand_data=[
+            IESODemandZoneData(zone="TORONTO", timestamp=ts, demand_mw=5200.5),
+            IESODemandZoneData(zone="OTTAWA", timestamp=ts, demand_mw=1500.0),
+            IESODemandZoneData(zone="NORTHWEST", timestamp=ts, demand_mw=400.0),
+        ]
+    )
+
+
+def _make_outages_data() -> IESOTxOutagesData:
+    """Build transmission outage data with mixed statuses and zones."""
+    def outage(
+        name: str, zone: str, status: str, capacity_mw: float
+    ) -> IESOTxOutage:
+        return IESOTxOutage(
+            equipment_name=name,
+            equipment_type="Line",
+            zone=zone,
+            start_date="2026-04-12",
+            start_time="08:00:00",
+            end_date="2026-04-12",
+            end_time="18:00:00",
+            status=status,
+            reason="Scheduled",
+            capacity_mw=capacity_mw,
+        )
+
+    return IESOTxOutagesData(
+        delivery_date="2026-04-12",
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        outages=[
+            outage("FORT WILLIAM", "NORTHWEST", "IMPL", 150.0),
+            outage("TORONTO NORTH", "TORONTO", "IMPL", 80.0),
+            outage("TORONTO SOUTH", "TORONTO", "APPROVED", 40.0),
+            outage("OTTAWA EAST", "EAST", "IMPL", 20.0),
+        ],
     )
 
 
@@ -255,11 +392,336 @@ class TestForecastTomorrowSensor:
         assert sensor.unique_id == "ontario_energy_pricing_forecast_tomorrow"
 
 
+class TestRenewablePercentageSensor:
+    """Tests for the renewable percentage sensor."""
+
+    def test_sensor_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor reports zero-carbon share plus fuel-mix attributes."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, fuel_mix=_make_fuel_mix()
+        )
+        sensor = OntarioRenewablePercentageSensor(mock_coordinator)
+        assert sensor.native_value == 77.7
+        attrs = sensor.extra_state_attributes
+        assert attrs["renewable_mw"] == 10650.0
+        assert attrs["total_mw"] == 13700.0
+        assert attrs["gas_mw"] == 3000.0
+        assert attrs["timestamp"] == "2026-04-12T13:00:00+00:00"
+
+    def test_sensor_metadata(self, mock_coordinator) -> None:
+        """Test sensor unit, state class, precision, icon and unique id."""
+        sensor = OntarioRenewablePercentageSensor(mock_coordinator)
+        assert sensor.unit_of_measurement == "%"
+        assert sensor.device_class is None
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == "mdi:leaf"
+        assert sensor.unique_id == "ontario_energy_pricing_renewable_percentage"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns no value and no attributes without a fuel mix."""
+        sensor = OntarioRenewablePercentageSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+
+class TestCarbonIntensitySensor:
+    """Tests for the carbon intensity sensor."""
+
+    def test_sensor_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor reports estimated grid carbon intensity."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, fuel_mix=_make_fuel_mix()
+        )
+        sensor = OntarioCarbonIntensitySensor(mock_coordinator)
+        assert sensor.native_value == 101.5
+        attrs = sensor.extra_state_attributes
+        assert attrs["gas_mw"] == 3000.0
+        assert attrs["total_mw"] == 13700.0
+        assert attrs["timestamp"] == "2026-04-12T13:00:00+00:00"
+
+    def test_sensor_metadata(self, mock_coordinator) -> None:
+        """Test sensor unit, state class, precision, icon and unique id."""
+        sensor = OntarioCarbonIntensitySensor(mock_coordinator)
+        assert sensor.unit_of_measurement == "gCO2/kWh"
+        assert sensor.device_class is None
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == "mdi:molecule-co2"
+        assert sensor.unique_id == "ontario_energy_pricing_carbon_intensity"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns no value and no attributes without a fuel mix."""
+        sensor = OntarioCarbonIntensitySensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+
+class TestShadowPriceSensors:
+    """Tests for shadow-price max/avg and binding-constraint sensors."""
+
+    def test_max_price_state_and_attributes(self, mock_coordinator) -> None:
+        """Test max shadow price across all constraints and intervals."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, shadow_prices=_make_shadow_data()
+        )
+        sensor = OntarioShadowPriceMaxSensor(mock_coordinator)
+        assert sensor.native_value == 25.0
+        attrs = sensor.extra_state_attributes
+        assert attrs["binding_constraint_count"] == 2
+        assert attrs["binding_interval_count"] == 3
+        assert attrs["constraint_count"] == 3
+        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 2
+        assert sensor._attr_icon == "mdi:cash-multiple"
+        assert sensor.unique_id == "ontario_energy_pricing_shadow_price_max"
+
+    def test_avg_price_state_and_attributes(self, mock_coordinator) -> None:
+        """Test average shadow price across all constraints and intervals."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, shadow_prices=_make_shadow_data()
+        )
+        sensor = OntarioShadowPriceAvgSensor(mock_coordinator)
+        assert sensor.native_value == 4.72
+        attrs = sensor.extra_state_attributes
+        assert attrs["interval_count"] == 9
+        assert attrs["constraint_count"] == 3
+        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor._attr_suggested_display_precision == 2
+        assert sensor._attr_icon == "mdi:chart-line-variant"
+        assert sensor.unique_id == "ontario_energy_pricing_shadow_price_avg"
+
+    def test_binding_constraints_state_and_attributes(self, mock_coordinator) -> None:
+        """Test binding constraint count counts distinct constraints."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, shadow_prices=_make_shadow_data()
+        )
+        sensor = OntarioBindingConstraintsSensor(mock_coordinator)
+        assert sensor.native_value == 2
+        attrs = sensor.extra_state_attributes
+        assert attrs["binding_constraint_names"] == ["C1", "C2"]
+        assert attrs["binding_interval_count"] == 3
+        assert attrs["constraint_count"] == 3
+        assert sensor.unit_of_measurement is None
+        assert sensor._attr_suggested_display_precision == 0
+        assert sensor._attr_icon == "mdi:transmission-tower"
+        assert sensor.unique_id == "ontario_energy_pricing_binding_constraints"
+
+    def test_sensors_missing_data(self, mock_coordinator) -> None:
+        """Test all shadow-price sensors are empty without shadow price data."""
+        for cls in (
+            OntarioShadowPriceMaxSensor,
+            OntarioShadowPriceAvgSensor,
+            OntarioBindingConstraintsSensor,
+        ):
+            sensor = cls(mock_coordinator)
+            assert sensor.native_value is None
+            assert sensor.extra_state_attributes == {}
+
+    def test_empty_constraints_report_zero(self, mock_coordinator) -> None:
+        """Test an empty feed reports 0.0 prices and zero binding constraints."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, shadow_prices=_make_shadow_data({})
+        )
+        assert OntarioShadowPriceMaxSensor(mock_coordinator).native_value == 0.0
+        assert OntarioShadowPriceAvgSensor(mock_coordinator).native_value == 0.0
+        assert OntarioBindingConstraintsSensor(mock_coordinator).native_value == 0
+
+
+class TestIntertieLMPSensor:
+    """Tests for the intertie LMP sensor."""
+
+    def test_sensor_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor averages latest intertie LMPs and lists each point."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, intertie_lmp=_make_intertie_data()
+        )
+        sensor = OntarioIntertieLMPSensor(mock_coordinator)
+        assert sensor.native_value == 31.0
+        attrs = sensor.extra_state_attributes
+        assert attrs["latest_prices"] == {
+            "EC.MARITIMES_NYSI:LMP": 40.0,
+            "EC.QUEBEC:LMP": 22.0,
+        }
+        assert attrs["intertie_points"] == [
+            "EC.MARITIMES_NYSI:LMP",
+            "EC.QUEBEC:LMP",
+        ]
+        assert attrs["intertie_lmp_max"] == 40.0
+        assert attrs["intertie_lmp_min"] == 22.0
+        assert attrs["intertie_lmp_spread"] == 18.0
+        assert attrs["delivery_date"] == "2026-04-12"
+        assert attrs["delivery_hour"] == 14
+        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor._attr_suggested_display_precision == 2
+        assert sensor._attr_icon == "mdi:swap-horizontal"
+        assert sensor.unique_id == "ontario_energy_pricing_intertie_lmp"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns no value and no attributes without intertie data."""
+        sensor = OntarioIntertieLMPSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+    def test_sensor_empty_lmp_data(self, mock_coordinator) -> None:
+        """Test sensor is empty when the feed has no intertie rows."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            intertie_lmp=IESOIntertieLMPData(
+                delivery_date="2026-04-12",
+                delivery_hour=14,
+                created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+                lmp_data=[],
+            ),
+        )
+        sensor = OntarioIntertieLMPSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+
+class TestTotalDemandSensor:
+    """Tests for the total demand sensor."""
+
+    def test_sensor_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor sums demand across all zones."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, demand_zonal=_make_demand_data()
+        )
+        sensor = OntarioTotalDemandSensor(mock_coordinator)
+        assert sensor.native_value == 7100.5
+        attrs = sensor.extra_state_attributes
+        assert attrs["zone_count"] == 3
+        assert attrs["demand_by_zone"] == {
+            "TORONTO": 5200.5,
+            "OTTAWA": 1500.0,
+            "NORTHWEST": 400.0,
+        }
+        assert attrs["interval_timestamp"] == "2026-04-12T13:05:00+00:00"
+        assert sensor.unit_of_measurement == "MW"
+        assert sensor.device_class == SensorDeviceClass.POWER
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == "mdi:gauge"
+        assert sensor.unique_id == "ontario_energy_pricing_total_demand"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns no value and no attributes without demand data."""
+        sensor = OntarioTotalDemandSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+    def test_sensor_empty_demand_data(self, mock_coordinator) -> None:
+        """Test sensor is empty when the demand feed has no rows."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, demand_zonal=IESODemandZonalData(demand_data=[])
+        )
+        sensor = OntarioTotalDemandSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+
+class TestZonalDemandSensor:
+    """Tests for the configured-zone demand sensor."""
+
+    def test_sensor_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor reports demand for the coordinator's zone."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data, demand_zonal=_make_demand_data()
+        )
+        sensor = OntarioZonalDemandSensor(mock_coordinator)
+        assert sensor.native_value == 5200.5
+        attrs = sensor.extra_state_attributes
+        assert attrs["zone"] == "TORONTO"
+        assert attrs["interval_timestamp"] == "2026-04-12T13:05:00+00:00"
+        assert sensor.unit_of_measurement == "MW"
+        assert sensor.device_class == SensorDeviceClass.POWER
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == "mdi:map-marker-radius"
+        assert sensor.unique_id == "ontario_energy_pricing_zonal_demand"
+
+    def test_sensor_uses_coordinator_zone(self, mock_coordinator) -> None:
+        """Test sensor follows the coordinator's resolved zone."""
+        mock_coordinator.zone = "OTTAWA"
+        mock_coordinator.data = replace(
+            mock_coordinator.data, demand_zonal=_make_demand_data()
+        )
+        sensor = OntarioZonalDemandSensor(mock_coordinator)
+        assert sensor.native_value == 1500.0
+
+    def test_sensor_unknown_zone(self, mock_coordinator) -> None:
+        """Test an unknown zone returns no value and lists available zones."""
+        mock_coordinator.zone = "UNKNOWN"
+        mock_coordinator.data = replace(
+            mock_coordinator.data, demand_zonal=_make_demand_data()
+        )
+        sensor = OntarioZonalDemandSensor(mock_coordinator)
+        assert sensor.native_value is None
+        attrs = sensor.extra_state_attributes
+        assert attrs["zone"] == "UNKNOWN"
+        assert attrs["available_zones"] == ["NORTHWEST", "OTTAWA", "TORONTO"]
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns no value and no attributes without demand data."""
+        mock_coordinator.zone = "TORONTO"
+        sensor = OntarioZonalDemandSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+
+class TestOutageSensors:
+    """Tests for transmission outage count and capacity impact sensors."""
+
+    def test_outage_count_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor counts active outages and reports zone/total counts."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data, tx_outages=_make_outages_data()
+        )
+        sensor = OntarioOutageCountSensor(mock_coordinator)
+        assert sensor.native_value == 3
+        attrs = sensor.extra_state_attributes
+        assert attrs["total_outages"] == 4
+        assert attrs["zone"] == "TORONTO"
+        assert attrs["zone_outage_count"] == 2
+        assert sensor.unit_of_measurement is None
+        assert sensor._attr_suggested_display_precision == 0
+        assert sensor._attr_icon == "mdi:power-plug-off"
+        assert sensor.unique_id == "ontario_energy_pricing_outage_count"
+
+    def test_outage_capacity_state_and_attributes(self, mock_coordinator) -> None:
+        """Test sensor sums outage capacity impact in MW."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data, tx_outages=_make_outages_data()
+        )
+        sensor = OntarioOutageCapacityImpactSensor(mock_coordinator)
+        assert sensor.native_value == 290.0
+        attrs = sensor.extra_state_attributes
+        assert attrs["zone"] == "TORONTO"
+        assert attrs["zone_capacity_impact_mw"] == 120.0
+        assert attrs["total_outages"] == 4
+        assert sensor.unit_of_measurement == "MW"
+        assert sensor.device_class == SensorDeviceClass.POWER
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == "mdi:flash"
+        assert sensor.unique_id == "ontario_energy_pricing_outage_capacity_impact"
+
+    def test_sensors_missing_data(self, mock_coordinator) -> None:
+        """Test both outage sensors are empty without outage data."""
+        count = OntarioOutageCountSensor(mock_coordinator)
+        capacity = OntarioOutageCapacityImpactSensor(mock_coordinator)
+        assert count.native_value is None
+        assert count.extra_state_attributes == {}
+        assert capacity.native_value is None
+        assert capacity.extra_state_attributes == {}
+
+
 @pytest.mark.asyncio
-async def test_async_setup_entry_adds_six_sensors(
+async def test_async_setup_entry_adds_all_sensors(
     mock_hass, mock_config_entry, mock_coordinator
 ) -> None:
-    """Test sensor platform registers all six sensors including forecasts."""
+    """Test sensor platform registers price, forecast and grid-data sensors."""
     mock_config_entry.runtime_data = mock_coordinator
     added: list[object] = []
     async_add_entities = MagicMock(side_effect=lambda entities: added.extend(entities))
@@ -267,7 +729,7 @@ async def test_async_setup_entry_adds_six_sensors(
     await async_setup_entry(mock_hass, mock_config_entry, async_add_entities)
 
     async_add_entities.assert_called_once()
-    assert len(added) == 6
+    assert len(added) == 16
     assert [type(entity) for entity in added] == [
         OntarioCurrentLMPSensor,
         OntarioHourAverageLMPSensor,
@@ -275,6 +737,16 @@ async def test_async_setup_entry_adds_six_sensors(
         OntarioTotalRateSensor,
         OntarioForecastTodaySensor,
         OntarioForecastTomorrowSensor,
+        OntarioRenewablePercentageSensor,
+        OntarioCarbonIntensitySensor,
+        OntarioShadowPriceMaxSensor,
+        OntarioShadowPriceAvgSensor,
+        OntarioBindingConstraintsSensor,
+        OntarioIntertieLMPSensor,
+        OntarioTotalDemandSensor,
+        OntarioZonalDemandSensor,
+        OntarioOutageCountSensor,
+        OntarioOutageCapacityImpactSensor,
     ]
     assert all(entity.coordinator is mock_coordinator for entity in added)
     assert {entity.unique_id for entity in added} == {
@@ -284,4 +756,14 @@ async def test_async_setup_entry_adds_six_sensors(
         "ontario_energy_pricing_total_rate",
         "ontario_energy_pricing_forecast_today",
         "ontario_energy_pricing_forecast_tomorrow",
+        "ontario_energy_pricing_renewable_percentage",
+        "ontario_energy_pricing_carbon_intensity",
+        "ontario_energy_pricing_shadow_price_max",
+        "ontario_energy_pricing_shadow_price_avg",
+        "ontario_energy_pricing_binding_constraints",
+        "ontario_energy_pricing_intertie_lmp",
+        "ontario_energy_pricing_total_demand",
+        "ontario_energy_pricing_zonal_demand",
+        "ontario_energy_pricing_outage_count",
+        "ontario_energy_pricing_outage_capacity_impact",
     }

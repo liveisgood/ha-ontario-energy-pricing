@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Final
+from collections.abc import Mapping
+from typing import Any, Final
 
 DOMAIN: Final = "ontario_energy_pricing"
 LOGGER = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ CONF_LOCATION: Final = "location"
 CONF_WINDOW_HOURS: Final = "window_hours"
 CONF_CHEAPEST_WINDOWS: Final = "cheapest_windows"
 
-# Threshold defaults used by binary_sensor.py (option-flow keys/bounds are not exposed)
+# Threshold defaults used by binary_sensor.py
 DEFAULT_OUTAGE_CAPACITY_THRESHOLD: Final = 500.0  # MW
 DEFAULT_OUTAGE_COUNT_THRESHOLD: Final = 5  # count
 DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 10.0  # $/MWh
@@ -43,6 +44,118 @@ DEFAULT_BINDING_CONSTRAINTS_THRESHOLD: Final = 3  # count
 DEFAULT_ARBITRAGE_SPREAD_THRESHOLD: Final = 15.0  # $/MWh
 DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 20.0  # %
 DEFAULT_DEMAND_HISTORY_SIZE: Final = 27  # intervals (~2 hours at 5-min intervals)
+
+# Stable option-flow keys for the configurable thresholds
+CONF_OUTAGE_CAPACITY_THRESHOLD: Final = "outage_capacity_threshold"
+CONF_OUTAGE_COUNT_THRESHOLD: Final = "outage_count_threshold"
+CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = "shadow_price_average_threshold"
+CONF_SHADOW_PRICE_MAX_THRESHOLD: Final = "shadow_price_max_threshold"
+CONF_BINDING_CONSTRAINTS_THRESHOLD: Final = "binding_constraints_threshold"
+CONF_ARBITRAGE_SPREAD_THRESHOLD: Final = "arbitrage_spread_threshold"
+CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = "demand_anomaly_threshold_percent"
+CONF_DEMAND_HISTORY_SIZE: Final = "demand_history_size"
+
+# Validation bounds for each threshold option
+MIN_OUTAGE_CAPACITY_THRESHOLD: Final = 0.0  # MW
+MAX_OUTAGE_CAPACITY_THRESHOLD: Final = 10000.0  # MW
+MIN_OUTAGE_COUNT_THRESHOLD: Final = 0  # count
+MAX_OUTAGE_COUNT_THRESHOLD: Final = 100  # count
+MIN_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 0.0  # $/MWh
+MAX_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 1000.0  # $/MWh
+MIN_SHADOW_PRICE_MAX_THRESHOLD: Final = 0.0  # $/MWh
+MAX_SHADOW_PRICE_MAX_THRESHOLD: Final = 1000.0  # $/MWh
+MIN_BINDING_CONSTRAINTS_THRESHOLD: Final = 0  # count
+MAX_BINDING_CONSTRAINTS_THRESHOLD: Final = 100  # count
+MIN_ARBITRAGE_SPREAD_THRESHOLD: Final = 0.0  # $/MWh
+MAX_ARBITRAGE_SPREAD_THRESHOLD: Final = 500.0  # $/MWh
+MIN_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 0.0  # %
+MAX_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 500.0  # %
+MIN_DEMAND_HISTORY_SIZE: Final = 5  # intervals (minimum needed for anomaly detection)
+MAX_DEMAND_HISTORY_SIZE: Final = 288  # intervals (24 hours at 5-min intervals)
+
+# Default value and validation bounds per threshold option key
+THRESHOLD_DEFAULTS: Final = {
+    CONF_OUTAGE_CAPACITY_THRESHOLD: DEFAULT_OUTAGE_CAPACITY_THRESHOLD,
+    CONF_OUTAGE_COUNT_THRESHOLD: DEFAULT_OUTAGE_COUNT_THRESHOLD,
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD,
+    CONF_SHADOW_PRICE_MAX_THRESHOLD: DEFAULT_SHADOW_PRICE_MAX_THRESHOLD,
+    CONF_BINDING_CONSTRAINTS_THRESHOLD: DEFAULT_BINDING_CONSTRAINTS_THRESHOLD,
+    CONF_ARBITRAGE_SPREAD_THRESHOLD: DEFAULT_ARBITRAGE_SPREAD_THRESHOLD,
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    CONF_DEMAND_HISTORY_SIZE: DEFAULT_DEMAND_HISTORY_SIZE,
+}
+
+THRESHOLD_BOUNDS: Final = {
+    CONF_OUTAGE_CAPACITY_THRESHOLD: (
+        MIN_OUTAGE_CAPACITY_THRESHOLD,
+        MAX_OUTAGE_CAPACITY_THRESHOLD,
+    ),
+    CONF_OUTAGE_COUNT_THRESHOLD: (
+        MIN_OUTAGE_COUNT_THRESHOLD,
+        MAX_OUTAGE_COUNT_THRESHOLD,
+    ),
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: (
+        MIN_SHADOW_PRICE_AVERAGE_THRESHOLD,
+        MAX_SHADOW_PRICE_AVERAGE_THRESHOLD,
+    ),
+    CONF_SHADOW_PRICE_MAX_THRESHOLD: (
+        MIN_SHADOW_PRICE_MAX_THRESHOLD,
+        MAX_SHADOW_PRICE_MAX_THRESHOLD,
+    ),
+    CONF_BINDING_CONSTRAINTS_THRESHOLD: (
+        MIN_BINDING_CONSTRAINTS_THRESHOLD,
+        MAX_BINDING_CONSTRAINTS_THRESHOLD,
+    ),
+    CONF_ARBITRAGE_SPREAD_THRESHOLD: (
+        MIN_ARBITRAGE_SPREAD_THRESHOLD,
+        MAX_ARBITRAGE_SPREAD_THRESHOLD,
+    ),
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: (
+        MIN_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+        MAX_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    ),
+    CONF_DEMAND_HISTORY_SIZE: (
+        MIN_DEMAND_HISTORY_SIZE,
+        MAX_DEMAND_HISTORY_SIZE,
+    ),
+}
+
+
+def resolve_thresholds(
+    options: Mapping[str, Any] | None,
+) -> dict[str, float | int]:
+    """Resolve configured threshold options with backward-compatible defaults.
+
+    Missing, non-numeric or out-of-range values fall back to the default for
+    that option so existing config entries keep their previous behaviour.
+    """
+    resolved: dict[str, float | int] = {}
+    for key, default in THRESHOLD_DEFAULTS.items():
+        raw = options.get(key) if isinstance(options, Mapping) else None
+        if raw is None or isinstance(raw, bool):
+            value: float | int = default
+        elif isinstance(default, int):
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = default
+        else:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                value = default
+        low, high = THRESHOLD_BOUNDS[key]
+        if not low <= value <= high:
+            value = default
+        resolved[key] = value
+    return resolved
+
+
+def get_threshold(
+    options: Mapping[str, Any] | None, key: str
+) -> float | int:
+    """Return one resolved threshold value for an option key."""
+    return resolve_thresholds(options)[key]
 
 # Entity IDs
 SENSOR_CURRENT_LMP: Final = "current_lmp"

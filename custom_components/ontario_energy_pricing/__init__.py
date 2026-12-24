@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 
-from .const import CONF_ADMIN_FEE, CONF_LOCATION, DOMAIN, LOGGER
+from .const import CONF_ADMIN_FEE, CONF_LOCATION, DOMAIN, LOGGER, resolve_thresholds
 from .coordinator import OntarioEnergyPricingCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
@@ -70,13 +70,17 @@ async def async_setup_entry(
     # correct IESO pricing zone. The options flow stores it in options; older
     # entries keep it in data. Falls back to None -> Toronto zone in the client.
     location = entry.options.get(CONF_LOCATION, entry.data.get(CONF_LOCATION))
+    thresholds = resolve_thresholds(entry.options)
     LOGGER.debug(
-        "[INIT] Creating coordinator with admin_fee=%s, location=%s",
+        "[INIT] Creating coordinator with admin_fee=%s, location=%s, thresholds=%s",
         admin_fee,
         location,
+        thresholds,
     )
 
-    coordinator = OntarioEnergyPricingCoordinator(hass, entry, admin_fee, location)
+    coordinator = OntarioEnergyPricingCoordinator(
+        hass, entry, admin_fee, location, thresholds=thresholds
+    )
 
     # Store coordinator in runtime_data (modern pattern)
     entry.runtime_data = coordinator

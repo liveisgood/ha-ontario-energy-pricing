@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from custom_components.ontario_energy_pricing.const import THRESHOLD_DEFAULTS
+
 COMPONENT_DIR = (
     Path(__file__).resolve().parent.parent / "custom_components" / "ontario_energy_pricing"
 )
@@ -23,6 +25,16 @@ EXPECTED_SENSOR_KEYS = {
     "total_rate",
     "forecast_today",
     "forecast_tomorrow",
+    "renewable_percentage",
+    "carbon_intensity",
+    "shadow_price_max",
+    "shadow_price_avg",
+    "binding_constraints",
+    "intertie_lmp",
+    "total_demand",
+    "zonal_demand",
+    "outage_count",
+    "outage_capacity_impact",
 }
 
 EXPECTED_BINARY_SENSOR_KEYS = {
@@ -36,6 +48,16 @@ EXPECTED_BINARY_SENSOR_KEYS = {
 }
 
 STALE_KEYS = {"price_below", "price_above", "price_negative"}
+
+# Every field shown in the options flow init step must have a label. The
+# threshold keys come from const.py so a new configurable threshold cannot be
+# added without its options-flow label.
+EXPECTED_OPTIONS_INIT_FIELD_KEYS = {
+    "admin_fee",
+    "location",
+    "add_window",
+    "remove_window",
+} | set(THRESHOLD_DEFAULTS)
 
 
 def _literal_str(node: ast.AST) -> str | None:
@@ -129,3 +151,25 @@ def test_strings_and_en_entity_sections_match() -> None:
     strings_entity = _load_json(STRINGS_JSON).get("entity", {})
     en_entity = _load_json(EN_JSON).get("entity", {})
     assert strings_entity == en_entity
+
+
+@pytest.mark.parametrize("json_path", [STRINGS_JSON, EN_JSON], ids=["strings", "en"])
+def test_options_init_labels_present(json_path: Path) -> None:
+    data = (
+        _load_json(json_path)
+        .get("options", {})
+        .get("step", {})
+        .get("init", {})
+        .get("data", {})
+    )
+    missing = sorted(k for k in EXPECTED_OPTIONS_INIT_FIELD_KEYS if k not in data)
+    assert not missing, f"{json_path.name} missing options labels: {missing}"
+    for key in sorted(EXPECTED_OPTIONS_INIT_FIELD_KEYS):
+        label = data[key]
+        assert isinstance(label, str) and label.strip(), (
+            f"empty options label for {key}"
+        )
+
+
+def test_strings_and_en_files_match() -> None:
+    assert _load_json(STRINGS_JSON) == _load_json(EN_JSON)

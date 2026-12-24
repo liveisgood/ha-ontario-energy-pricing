@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
@@ -15,7 +16,13 @@ if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, LOGGER, UPDATE_INTERVAL_LMP, get_zone_from_location
+from .const import (
+    DOMAIN,
+    LOGGER,
+    UPDATE_INTERVAL_LMP,
+    get_zone_from_location,
+    resolve_thresholds,
+)
 from .exceptions import IESOLMPError, IESOPredispatchError, IESOXMLParseError
 from .ieso_demand_zonal import IESODemandZonalClient, IESODemandZonalData
 from .ieso_ga import IESOGlobalAdjustmentClient
@@ -126,12 +133,19 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         entry: ConfigEntry,
         admin_fee: float,
         location: str | None = None,
+        thresholds: Mapping[str, Any] | None = None,
     ) -> None:
         """Initialize the coordinator."""
         self._admin_fee = admin_fee
         # User-configured location (city) used to select the IESO pricing zone.
         # Falls back to the Toronto zone if unset/unknown.
         self._location = location
+        # Configurable advisory thresholds (options flow). Missing options fall
+        # back to the backward-compatible constants in const.py.
+        if thresholds is None:
+            entry_options = getattr(entry, "options", None)
+            thresholds = entry_options if isinstance(entry_options, Mapping) else None
+        self.thresholds: dict[str, float | int] = resolve_thresholds(thresholds)
         # Rolling recent LMP history (¢/kWh) for grid-stress price-trend
         # detection; ~2 hours at the 4.5-minute update interval.
         self.recent_prices: deque[float] = deque(maxlen=27)

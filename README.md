@@ -11,8 +11,10 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 - Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh
 - A location-to-IESO-zone mapping for cities across Ontario
 - Today's predispatch price forecast and tomorrow's day-ahead forecast
+- Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, outage count, and outage capacity impact
 - Binary sensors that switch on during the cheapest N hours of today's forecast
 - Advisory binary sensors for negative prices, grid stress, transmission outages, congestion, intertie spreads, and unusual demand
+- Configurable advisory thresholds for the grid-stress, congestion, intertie-arbitrage, and demand-anomaly signals
 - Local polling with no cloud account and no API key
 
 ## Requirements
@@ -45,7 +47,24 @@ Copy `custom_components/ontario_energy_pricing/` into your Home Assistant `confi
 
 The total rate sensor calculates LMP + Global Adjustment + your admin fee. It does not include HST, delivery charges, or other line items from your bill.
 
-Use **Configure** on the integration card to change the location, admin fee, or cheapest-hours windows. The **Reconfigure** button also edits the location and admin fee. Saving changes reloads the integration.
+Use **Configure** on the integration card to change the location, admin fee, cheapest-hours windows, or advisory thresholds. The **Reconfigure** button also edits the location and admin fee. Saving changes reloads the integration.
+
+### Advisory thresholds
+
+The **Configure** flow also exposes the thresholds behind the advisory binary sensors. A value left at its default keeps the original behaviour. The form rejects out-of-range values, and a missing or invalid stored value falls back to the default.
+
+| Option | Default | Range | Affects |
+| --- | --- | --- | --- |
+| Outage Capacity Threshold | 500 MW | 0-10000 MW | Grid Stressed |
+| Outage Count Threshold | 5 | 0-100 | Grid Stressed |
+| Average Shadow Price Threshold | 10 $/MWh | 0-1000 $/MWh | Grid Stressed, Congestion Pricing |
+| Maximum Shadow Price Threshold | 20 $/MWh | 0-1000 $/MWh | Congestion Pricing |
+| Binding Constraints Threshold | 3 | 0-100 | Congestion Pricing |
+| Arbitrage Spread Threshold | 15 $/MWh | 0-500 $/MWh | Grid Stressed, Intertie Arbitrage Opportunity |
+| Demand Anomaly Threshold | 20% | 0-500% | Demand Anomaly |
+| Demand History Size | 27 intervals | 5-288 intervals | Demand Anomaly |
+
+Defaults and ranges live in `const.py` as the `DEFAULT_*` constants, the `THRESHOLD_DEFAULTS` map, and the `THRESHOLD_BOUNDS` map. Demand history size is the number of 5-minute intervals retained for the rolling median; 27 intervals is about two hours.
 
 ## Sensors
 
@@ -62,24 +81,43 @@ Sensor entity IDs below are the IDs you get on a fresh install. Older installs c
 
 All price sensors use `¢/kWh`, the measurement state class, and two decimal places. They deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency.
 
+### Grid-condition sensors
+
+These sensors expose the supplementary IESO feeds that also drive the advisory binary sensors. Entity IDs are the IDs you get on a fresh install.
+
+| Entity ID | Name | What it reports |
+| --- | --- | --- |
+| `sensor.renewable_percentage` | Renewable Percentage | Zero-carbon share of current generator output in %. Attributes: `renewable_mw`, `total_mw`, `gas_mw`, `timestamp`. |
+| `sensor.carbon_intensity` | Carbon Intensity | Estimated grid carbon intensity from the fuel mix in gCO2/kWh. Attributes: `gas_mw`, `total_mw`, `timestamp`. |
+| `sensor.shadow_price_max` | Shadow Price Max | Highest constraint shadow price across constraints and intervals in $/MWh. Attributes: `constraint_count`, `binding_constraint_count`, `binding_interval_count`. |
+| `sensor.shadow_price_avg` | Shadow Price Avg | Mean constraint shadow price across constraints and intervals in $/MWh. Attributes: `interval_count`, `constraint_count`. |
+| `sensor.binding_constraints` | Binding Constraints | Number of distinct constraints with a positive shadow price. Attributes: `binding_constraint_names`, `binding_interval_count`, `constraint_count`. |
+| `sensor.intertie_lmp` | Intertie LMP | Mean of each intertie point's latest LMP in $/MWh. Attributes include `latest_prices`, `intertie_points`, `intertie_lmp_max`, `intertie_lmp_min`, `intertie_lmp_spread`, `delivery_date`, and `delivery_hour`. |
+| `sensor.total_demand` | Total Demand | Total Ontario demand summed across IESO zones in MW. Attributes: `zone_count`, `demand_by_zone`, `interval_timestamp`. |
+| `sensor.zonal_demand` | Zonal Demand | Latest demand for the configured zone in MW. Attributes: `zone`, `interval_timestamp`; falls back to `available_zones` when the zone is missing from the feed. |
+| `sensor.outage_count` | Outage Count | Number of active IESO transmission outages. Attributes: `total_outages`, `zone`, `zone_outage_count`. |
+| `sensor.outage_capacity_impact` | Outage Capacity Impact | Total transmission outage capacity impact in MW. Attributes: `zone`, `zone_capacity_impact_mw`, `total_outages`. |
+
+The grid-condition sensors declare their own units and display precision: %, gCO2/kWh, $/MWh, MW, or a unitless count. `total_demand`, `zonal_demand`, and `outage_capacity_impact` use the `power` device class; the other grid-condition sensors have no device class.
+
 ## Binary sensors
 
 | Entity ID | Default name | Turns on when |
 | --- | --- | --- |
 | `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured cheapest hours in today's predispatch forecast. |
 | `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
-| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, outage, shadow-price, or intertie signals suggests tight supply. |
+| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-capacity, outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
 | `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
-| `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices indicate congestion or binding constraints. |
-| `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the built-in threshold. |
-| `binary_sensor.demand_anomaly` | Demand Anomaly | Zonal demand moves sharply away from its recent rolling average. It needs roughly two hours of demand history after startup before it can make a useful comparison. |
+| `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices exceed the configured average or maximum threshold, or binding constraints exceed their configured threshold. |
+| `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the configured arbitrage spread threshold. |
+| `binary_sensor.demand_anomaly` | Demand Anomaly | Total Ontario demand rises more than the configured percentage above its rolling median. It starts comparing after five 5-minute intervals and uses the configured history size (default 27 intervals, about two hours). |
 
 Cheapest-hours sensors are created from the window name. For example, a window called `Pool Pump` normally gets `binary_sensor.cheapest_hours_pool_pump`. A name already in use is rejected.
 
 > [!NOTE]
 > Sensor names are translated through Home Assistant's translation files. Binary sensor names are still literal English text (for example, `Cheapest Hours: Pool Pump`) because changing them would change existing entity IDs. If you use a non-English interface, binary sensor names will remain in English until a future registry migration.
 
-The advisory binary sensors are heuristics based on live market data. They are useful signals for automations, not predictions or guarantees. Each sensor exposes its inputs in attributes so you can inspect why it is on.
+The advisory binary sensors are heuristics based on live market data. They are useful signals for automations, not predictions or guarantees. Each sensor exposes its inputs in attributes so you can inspect why it is on. The thresholds behind Grid Stressed, Congestion Pricing, Intertie Arbitrage Opportunity, and Demand Anomaly are configurable in the options flow; see [Advisory thresholds](#advisory-thresholds).
 
 ## Cheapest hours windows
 
@@ -128,7 +166,7 @@ Pick a threshold that makes sense for your bill. The total rate is based on whol
 
 ## Data sources and refresh
 
-All data comes from public IESO report files. There is no reserve feed, and fuel mix, carbon intensity, shadow prices, and intertie prices are not exposed as standalone sensors. Those feeds are used by the advisory binary sensors.
+All data comes from public IESO report files. There is no reserve feed. Fuel mix, carbon intensity, shadow prices, intertie prices, demand, and outage data feed both the standalone grid-condition sensors and the advisory binary sensors.
 
 | IESO feed | Used for | Update behaviour |
 | --- | --- | --- |
@@ -136,12 +174,12 @@ All data comes from public IESO report files. There is no reserve feed, and fuel
 | Global Adjustment | Monthly Global Adjustment | Changes monthly |
 | Predispatch | Today's forecast and cheapest-hours windows | Updated hourly |
 | Day-ahead | Tomorrow's forecast | Updated hourly |
-| Generator output | Fuel mix and carbon signals for grid stress | Polled with the coordinator |
-| Shadow prices | Congestion and grid stress | Polled with the coordinator |
-| Transmission outages | Transmission outage risk | Polled with the coordinator |
+| Generator output | Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
+| Shadow prices | Shadow Price Max, Shadow Price Avg, Binding Constraints, congestion, and grid stress | Polled with the coordinator |
+| Transmission outages | Outage Count, Outage Capacity Impact, transmission outage risk, and grid stress | Polled with the coordinator |
 | Transmission limits | Transmission outage risk | Polled with the coordinator |
-| Intertie LMP | Intertie arbitrage and grid stress | Polled with the coordinator |
-| Zonal demand | Demand anomaly | Polled with the coordinator |
+| Intertie LMP | Intertie LMP, intertie arbitrage, and grid stress | Polled with the coordinator |
+| Zonal demand | Total Demand, Zonal Demand, and demand anomaly | Polled with the coordinator |
 
 The coordinator schedules the polling and keeps the entities on one shared update. If a feed is slow or temporarily broken, the affected sensor can be unavailable or unknown while other sensors keep working.
 
@@ -183,8 +221,8 @@ Sensor display names use translations, but binary sensor names are literal Engli
 
 - The integration reports wholesale price components, not a full electricity bill. HST, delivery, and other charges are out of scope.
 - One config entry and one location per Home Assistant instance.
-- The advisory binary sensors use thresholds tuned for Ontario conditions. They can be noisy and should not be treated as operational advice.
-- Fuel mix, carbon intensity, shadow prices, intertie prices, and reserve data do not have standalone sensors.
+- The advisory binary sensors ship with thresholds tuned for Ontario conditions. You can change them in the options flow, but the signals remain heuristics and should not be treated as operational advice.
+- There is no reserve feed; reserve margin and reserve prices are not part of this integration.
 - Demand anomaly detection needs a warm-up period after Home Assistant starts.
 - IESO can change report formats or URLs. A feed change can break parsing until the integration is updated.
 - Binary sensor names are kept in English for entity-ID compatibility.
@@ -201,6 +239,7 @@ The integration lives in `custom_components/ontario_energy_pricing/`:
 
 - `config_flow.py` handles setup, reconfiguration, and the options flow
 - `coordinator.py` polls IESO and computes the sensor values
+- `const.py` defines defaults, the zone mapping, and the threshold defaults and bounds
 - `sensor.py` and `binary_sensor.py` define the entities
 - `ieso_*.py` files contain one client per IESO feed
 - `models.py` holds the data models used by the coordinator and clients

@@ -6,6 +6,7 @@ import traceback
 from typing import Any
 
 from homeassistant.components.sensor import (
+    SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
@@ -16,6 +17,8 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, LOGGER
 from .coordinator import OntarioEnergyPricingCoordinator
+from .ieso_intertie_lmp import IESOIntertieLMPData
+from .ieso_shadow_prices import IESOShadowPricesData
 
 
 async def async_setup_entry(
@@ -52,6 +55,16 @@ async def async_setup_entry(
             OntarioTotalRateSensor(coordinator),
             OntarioForecastTodaySensor(coordinator),
             OntarioForecastTomorrowSensor(coordinator),
+            OntarioRenewablePercentageSensor(coordinator),
+            OntarioCarbonIntensitySensor(coordinator),
+            OntarioShadowPriceMaxSensor(coordinator),
+            OntarioShadowPriceAvgSensor(coordinator),
+            OntarioBindingConstraintsSensor(coordinator),
+            OntarioIntertieLMPSensor(coordinator),
+            OntarioTotalDemandSensor(coordinator),
+            OntarioZonalDemandSensor(coordinator),
+            OntarioOutageCountSensor(coordinator),
+            OntarioOutageCapacityImpactSensor(coordinator),
         ]
         LOGGER.debug(
             "[SENSOR] Created %d entities: %s",
@@ -276,4 +289,444 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
             "cheapest_4_hours": sorted(f.cheapest_hours(4)),
             "cheapest_8_hours": sorted(f.cheapest_hours(8)),
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
+        }
+
+
+class OntarioGridDataSensor(CoordinatorEntity, SensorEntity):
+    """Base class for grid-condition sensors backed by supplementary IESO feeds.
+
+    Subclasses declare their own unit, display precision, icon and optional
+    device class because these sensors are not ¢/kWh price sensors.
+    """
+
+    _attr_has_entity_name = True
+    _attr_state_class = SensorStateClass.MEASUREMENT
+
+    def __init__(
+        self,
+        coordinator: OntarioEnergyPricingCoordinator,
+        translation_key: str,
+    ) -> None:
+        """Initialize the sensor."""
+        super().__init__(coordinator)
+        self._attr_translation_key = translation_key
+        self._attr_unique_id = f"{DOMAIN}_{translation_key}"
+        LOGGER.debug(
+            "[SENSOR] Initialized %s: unique_id=%s, translation_key=%s",
+            type(self).__name__,
+            self._attr_unique_id,
+            translation_key,
+        )
+
+
+def _shadow_price_summary(shadow_prices: IESOShadowPricesData) -> dict[str, Any]:
+    """Summarize shadow prices across every constraint, hour and interval.
+
+    Mirrors the advisory binary-sensor summary so the exposed sensors and the
+    threshold-driven signals read the same numbers. A binding constraint has
+    at least one positive shadow-price interval.
+    """
+    total_price = 0.0
+    interval_count = 0
+    max_price = 0.0
+    binding_interval_count = 0
+    binding_constraint_names: list[str] = []
+    for constraint_name, constraint in shadow_prices.constraints.items():
+        binding = False
+        for hour_data in constraint.hourly_prices.values():
+            for price in hour_data.intervals.values():
+                total_price += price
+                interval_count += 1
+                if price > 0:
+                    binding = True
+                    binding_interval_count += 1
+                max_price = max(max_price, price)
+        if binding:
+            binding_constraint_names.append(constraint_name)
+    return {
+        "avg_price": total_price / interval_count if interval_count else 0.0,
+        "max_price": max_price,
+        "binding_constraint_names": sorted(binding_constraint_names),
+        "binding_interval_count": binding_interval_count,
+        "constraint_count": len(shadow_prices.constraints),
+        "interval_count": interval_count,
+    }
+
+
+def _latest_intertie_prices(intertie: IESOIntertieLMPData) -> dict[str, float]:
+    """Return the most recent LMP for each intertie point."""
+    latest: dict[str, tuple[int, float]] = {}
+    for lmp in intertie.lmp_data:
+        if lmp.lmp_mwh is None:
+            continue
+        point = lmp.intertie_point.upper()
+        order = lmp.delivery_hour * 12 + lmp.interval
+        if point not in latest or order > latest[point][0]:
+            latest[point] = (order, lmp.lmp_mwh)
+    return {point: price for point, (_, price) in latest.items()}
+
+
+class OntarioRenewablePercentageSensor(OntarioGridDataSensor):
+    """Sensor for the zero-carbon share of current generator output."""
+
+    _attr_icon = "mdi:leaf"
+    _attr_native_unit_of_measurement = "%"
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the renewable percentage sensor."""
+        super().__init__(coordinator, "renewable_percentage")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the renewable share of generation in percent."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return None
+        return round(data.fuel_mix.renewable_percentage, 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return fuel-mix context for the percentage."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return {}
+        fuel_mix = data.fuel_mix
+        return {
+            "renewable_mw": round(fuel_mix.renewable_mw, 1),
+            "total_mw": round(fuel_mix.total_mw, 1),
+            "gas_mw": round(fuel_mix.gas_mw, 1),
+            "timestamp": fuel_mix.timestamp.isoformat(),
+        }
+
+
+class OntarioCarbonIntensitySensor(OntarioGridDataSensor):
+    """Sensor for estimated grid carbon intensity from the fuel mix."""
+
+    _attr_icon = "mdi:molecule-co2"
+    _attr_native_unit_of_measurement = "gCO2/kWh"
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the carbon intensity sensor."""
+        super().__init__(coordinator, "carbon_intensity")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return estimated carbon intensity in gCO2/kWh."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return None
+        return round(data.fuel_mix.carbon_intensity_gco2_per_kwh, 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return fuel-mix context for carbon intensity."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return {}
+        fuel_mix = data.fuel_mix
+        return {
+            "gas_mw": round(fuel_mix.gas_mw, 1),
+            "total_mw": round(fuel_mix.total_mw, 1),
+            "timestamp": fuel_mix.timestamp.isoformat(),
+        }
+
+
+class OntarioShadowPriceMaxSensor(OntarioGridDataSensor):
+    """Sensor for the maximum IESO constraint shadow price."""
+
+    _attr_icon = "mdi:cash-multiple"
+    _attr_native_unit_of_measurement = "$/MWh"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the max shadow price sensor."""
+        super().__init__(coordinator, "shadow_price_max")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the highest shadow price across constraints and intervals."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return None
+        return round(_shadow_price_summary(data.shadow_prices)["max_price"], 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return constraint counts behind the maximum price."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return {}
+        summary = _shadow_price_summary(data.shadow_prices)
+        return {
+            "constraint_count": summary["constraint_count"],
+            "binding_constraint_count": len(summary["binding_constraint_names"]),
+            "binding_interval_count": summary["binding_interval_count"],
+        }
+
+
+class OntarioShadowPriceAvgSensor(OntarioGridDataSensor):
+    """Sensor for the average IESO constraint shadow price."""
+
+    _attr_icon = "mdi:chart-line-variant"
+    _attr_native_unit_of_measurement = "$/MWh"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the average shadow price sensor."""
+        super().__init__(coordinator, "shadow_price_avg")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the mean shadow price across constraints and intervals."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return None
+        return round(_shadow_price_summary(data.shadow_prices)["avg_price"], 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return counts behind the average price."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return {}
+        summary = _shadow_price_summary(data.shadow_prices)
+        return {
+            "interval_count": summary["interval_count"],
+            "constraint_count": summary["constraint_count"],
+        }
+
+
+class OntarioBindingConstraintsSensor(OntarioGridDataSensor):
+    """Sensor counting binding IESO transmission constraints."""
+
+    _attr_icon = "mdi:transmission-tower"
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the binding constraints sensor."""
+        super().__init__(coordinator, "binding_constraints")
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of distinct constraints with a positive price."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return None
+        summary = _shadow_price_summary(data.shadow_prices)
+        return len(summary["binding_constraint_names"])
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return which constraints are binding and how many intervals bind."""
+        data = self.coordinator.data
+        if not data or data.shadow_prices is None:
+            return {}
+        summary = _shadow_price_summary(data.shadow_prices)
+        return {
+            "binding_constraint_names": summary["binding_constraint_names"],
+            "binding_interval_count": summary["binding_interval_count"],
+            "constraint_count": summary["constraint_count"],
+        }
+
+
+class OntarioIntertieLMPSensor(OntarioGridDataSensor):
+    """Sensor for the average latest LMP across IESO intertie points."""
+
+    _attr_icon = "mdi:swap-horizontal"
+    _attr_native_unit_of_measurement = "$/MWh"
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the intertie LMP sensor."""
+        super().__init__(coordinator, "intertie_lmp")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the mean of each intertie point's latest LMP."""
+        data = self.coordinator.data
+        if not data or data.intertie_lmp is None:
+            return None
+        prices = _latest_intertie_prices(data.intertie_lmp)
+        if not prices:
+            return None
+        return round(sum(prices.values()) / len(prices), 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the latest LMP for each intertie point and the spread."""
+        data = self.coordinator.data
+        if not data or data.intertie_lmp is None:
+            return {}
+        prices = _latest_intertie_prices(data.intertie_lmp)
+        if not prices:
+            return {}
+        maximum = max(prices.values())
+        minimum = min(prices.values())
+        return {
+            "latest_prices": {
+                point: round(price, 2) for point, price in sorted(prices.items())
+            },
+            "intertie_points": sorted(prices),
+            "intertie_lmp_max": round(maximum, 2),
+            "intertie_lmp_min": round(minimum, 2),
+            "intertie_lmp_spread": round(maximum - minimum, 2),
+            "delivery_date": data.intertie_lmp.delivery_date,
+            "delivery_hour": data.intertie_lmp.delivery_hour,
+        }
+
+
+class OntarioTotalDemandSensor(OntarioGridDataSensor):
+    """Sensor for total Ontario demand across all IESO zones."""
+
+    _attr_icon = "mdi:gauge"
+    _attr_native_unit_of_measurement = "MW"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the total demand sensor."""
+        super().__init__(coordinator, "total_demand")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the sum of demand across all zones in MW."""
+        data = self.coordinator.data
+        if not data or data.demand_zonal is None:
+            return None
+        demand = data.demand_zonal.demand_data
+        if not demand:
+            return None
+        return round(sum(zone.demand_mw for zone in demand), 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the per-zone breakdown and interval timestamp."""
+        data = self.coordinator.data
+        if not data or data.demand_zonal is None:
+            return {}
+        demand = data.demand_zonal.demand_data
+        if not demand:
+            return {}
+        return {
+            "zone_count": len(demand),
+            "demand_by_zone": {
+                zone.zone: round(zone.demand_mw, 1) for zone in demand
+            },
+            "interval_timestamp": max(
+                zone.timestamp for zone in demand
+            ).isoformat(),
+        }
+
+
+class OntarioZonalDemandSensor(OntarioGridDataSensor):
+    """Sensor for demand in the coordinator's resolved IESO zone."""
+
+    _attr_icon = "mdi:map-marker-radius"
+    _attr_native_unit_of_measurement = "MW"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the zonal demand sensor."""
+        super().__init__(coordinator, "zonal_demand")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the latest demand for the configured zone in MW."""
+        data = self.coordinator.data
+        if not data or data.demand_zonal is None:
+            return None
+        latest = data.demand_zonal.get_latest_demand_by_zone(self.coordinator.zone)
+        if latest is None:
+            return None
+        return round(latest.demand_mw, 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the zone and interval timestamp, or available zones."""
+        data = self.coordinator.data
+        if not data or data.demand_zonal is None:
+            return {}
+        zone = self.coordinator.zone
+        latest = data.demand_zonal.get_latest_demand_by_zone(zone)
+        if latest is None:
+            return {
+                "zone": zone,
+                "available_zones": sorted(data.demand_zonal.get_zones()),
+            }
+        return {
+            "zone": zone,
+            "interval_timestamp": latest.timestamp.isoformat(),
+        }
+
+
+class OntarioOutageCountSensor(OntarioGridDataSensor):
+    """Sensor counting active IESO transmission outages."""
+
+    _attr_icon = "mdi:power-plug-off"
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the outage count sensor."""
+        super().__init__(coordinator, "outage_count")
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the number of active transmission outages."""
+        data = self.coordinator.data
+        if not data or data.tx_outages is None:
+            return None
+        return len(data.tx_outages.get_active_outages())
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return total, zone-filtered and configured-zone identities."""
+        data = self.coordinator.data
+        if not data or data.tx_outages is None:
+            return {}
+        outages = data.tx_outages
+        zone = self.coordinator.zone
+        return {
+            "total_outages": len(outages.outages),
+            "zone": zone,
+            "zone_outage_count": len(outages.get_outages_by_zone(zone)),
+        }
+
+
+class OntarioOutageCapacityImpactSensor(OntarioGridDataSensor):
+    """Sensor for total transmission outage capacity impact."""
+
+    _attr_icon = "mdi:flash"
+    _attr_native_unit_of_measurement = "MW"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the outage capacity impact sensor."""
+        super().__init__(coordinator, "outage_capacity_impact")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return total outage capacity impact in MW."""
+        data = self.coordinator.data
+        if not data or data.tx_outages is None:
+            return None
+        return round(data.tx_outages.get_total_capacity_impact(), 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return the configured zone's capacity impact and total outages."""
+        data = self.coordinator.data
+        if not data or data.tx_outages is None:
+            return {}
+        outages = data.tx_outages
+        zone = self.coordinator.zone
+        return {
+            "zone": zone,
+            "zone_capacity_impact_mw": round(
+                outages.get_total_capacity_impact(zone), 1
+            ),
+            "total_outages": len(outages.outages),
         }

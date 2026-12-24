@@ -29,15 +29,25 @@
     }
   },
   "options": {
-    "init": {
-      "title": "Configure Ontario Energy Pricing",
-      "description": "Adjust your energy pricing settings. Check 'Add cheapest window' to create a new binary sensor, or select one to remove.",
-      "data": {
-        "admin_fee": "Admin Fee (¢/kWh)",
-        "add_window": "Add cheapest hours window"
-      }
-    },
     "step": {
+      "init": {
+        "title": "Configure Ontario Energy Pricing",
+        "description": "Adjust your energy pricing settings and advisory binary sensor thresholds. Check 'Add cheapest window' to create a new binary sensor, or select one to remove.",
+        "data": {
+          "admin_fee": "Admin Fee (¢/kWh)",
+          "location": "Your Location (e.g., Oakville, ON)",
+          "add_window": "Add cheapest hours window",
+          "remove_window": "Remove cheapest hours window",
+          "outage_capacity_threshold": "Outage Capacity Threshold (MW)",
+          "outage_count_threshold": "Outage Count Threshold",
+          "shadow_price_average_threshold": "Average Shadow Price Threshold ($/MWh)",
+          "shadow_price_max_threshold": "Maximum Shadow Price Threshold ($/MWh)",
+          "binding_constraints_threshold": "Binding Constraints Threshold",
+          "arbitrage_spread_threshold": "Arbitrage Spread Threshold ($/MWh)",
+          "demand_anomaly_threshold_percent": "Demand Anomaly Threshold (%)",
+          "demand_history_size": "Demand History Size (intervals)"
+        }
+      },
       "add_window": {
         "title": "Add Cheapest Hours Sensor",
         "description": "Create a binary sensor that turns ON during the X cheapest forecast hours. Useful for scheduling pool pumps, EV chargers, or appliances.",
@@ -101,6 +111,36 @@
       },
       "forecast_tomorrow": {
         "name": "Forecast Tomorrow"
+      },
+      "renewable_percentage": {
+        "name": "Renewable Percentage"
+      },
+      "carbon_intensity": {
+        "name": "Carbon Intensity"
+      },
+      "shadow_price_max": {
+        "name": "Shadow Price Max"
+      },
+      "shadow_price_avg": {
+        "name": "Shadow Price Avg"
+      },
+      "binding_constraints": {
+        "name": "Binding Constraints"
+      },
+      "intertie_lmp": {
+        "name": "Intertie LMP"
+      },
+      "total_demand": {
+        "name": "Total Demand"
+      },
+      "zonal_demand": {
+        "name": "Zonal Demand"
+      },
+      "outage_count": {
+        "name": "Outage Count"
+      },
+      "outage_capacity_impact": {
+        "name": "Outage Capacity Impact"
       }
     }
   },
