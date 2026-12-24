@@ -1,475 +1,218 @@
 # Ontario Energy Pricing
-[![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/)
-[![ha_version](https://img.shields.io/badge/Home%20Assistant-2024.1%2B-blue.svg)](https://www.home-assistant.io/)
 
-Track real-time Ontario electricity rates in Home Assistant with smart scheduling for pool pumps, EV chargers, and HVAC. Fetches data directly from IESO (Independent Electricity System Operator) public feeds.
+Track Ontario wholesale electricity prices in Home Assistant using the public data feeds published by IESO (the Independent Electricity System Operator). No API key is needed.
 
-## ✨ Features
-- **No API Key Required** - Uses public IESO data feeds
-- **Zone-Aware LMP** - Maps your location to IESO zone (Oakville → TORONTO, London → SOUTHWEST, etc.)
-- **Location Dropdown** - Select from 65 Ontario cities in config flow
-- **Real-Time Updates** - LMP updates every 5 minutes
-- **Smart Scheduling** - Binary sensors for cheapest hours, price thresholds, negative prices
-- **Renewable Intelligence** - Solar/wind forecasts, fuel mix, carbon intensity
-- **Automation Ready** - Binary sensors for pool pump, EV charger, AC, load shedding
-- **Grid Intelligence** - Outage risk, congestion pricing, intertie arbitrage, demand anomaly sensors
+The integration started as a small way to run a pool pump during Ontario's cheapest hours. It now provides current prices, forecasts, and a few advisory sensors that are useful for scheduling flexible loads like EV charging, pool pumps, and heating or cooling.
 
-> **Note:** This integration uses [LMP (Locational Marginal Pricing)](https://www.ieso.ca/power-market/market-renewal) which replaced the retired HOEP on May 1, 2025 under Ontario's Market Renewal Program.
+LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Market Renewal Program. This integration follows the LMP market.
 
-## 🚀 Quick Start
+## What you get
 
-### HACS (Recommended)
-1. Open HACS → Integrations → ⋮ (menu) → Custom repositories
-2. Add repo URL: `https://github.com/liveisgood/ha-ontario-energy-pricing`
-3. Category: Integration
-4. Install "Ontario Energy Pricing"
-5. Restart Home Assistant
+- Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh
+- A location-to-IESO-zone mapping for cities across Ontario
+- Today's predispatch price forecast and tomorrow's day-ahead forecast
+- Binary sensors that switch on during the cheapest N hours of today's forecast
+- Advisory binary sensors for negative prices, grid stress, transmission outages, congestion, intertie spreads, and unusual demand
+- Local polling with no cloud account and no API key
+
+## Requirements
+
+- Home Assistant 2024.1 or newer
+- Internet access to the public IESO report endpoints
+- One integration entry per Home Assistant instance (the integration is configured as a single entry)
+
+## Installation
+
+### HACS
+
+1. Open HACS, then **Integrations**.
+2. Open the menu and choose **Custom repositories**.
+3. Add `https://github.com/liveisgood/ha-ontario-energy-pricing` as an Integration repository.
+4. Install **Ontario Energy Pricing**.
+5. Restart Home Assistant.
 
 ### Manual
-1. Copy `custom_components/ontario_energy_pricing/` to your `config/custom_components/`
-2. Restart Home Assistant
 
-### Configure
-1. **Settings** → **Devices & Services** → **+ Add Integration**
-2. Search "**Ontario Energy Pricing**"
-3. **Select your location** from dropdown (65 Ontario cities mapped to IESO zones)
-4. Enter **admin fee** from your retailer bill (¢/kWh, e.g., `1.45`)
+Copy `custom_components/ontario_energy_pricing/` into your Home Assistant `config/custom_components/` directory, then restart Home Assistant.
 
-## 📊 Sensors & Binary Sensors (35 Total)
+## Configuration
 
-### Core Price Sensors (¢/kWh)
-| Entity | Description | Update |
-|--------|-------------|--------|
-| `sensor.ontario_energy_pricing_current_lmp` | Current 5-min LMP (your zone) | ~4.5 min |
-| `sensor.ontario_energy_pricing_hour_average_lmp` | Hourly average LMP | ~4.5 min |
-| `sensor.ontario_energy_pricing_global_adjustment` | Monthly GA rate | On change |
-| `sensor.ontario_energy_pricing_total_rate` | **LMP + GA + Admin Fee** | ~4.5 min |
+1. Go to **Settings > Devices & services**.
+2. Choose **Add integration** and search for **Ontario Energy Pricing**.
+3. Pick the municipality closest to you from the location list. The integration maps it to an IESO pricing zone.
+4. Enter the admin fee from your retailer bill in ¢/kWh. It must be zero or greater. Zero is fine if you do not want to include a retailer fee in the total rate.
+5. Continue through the optional cheapest-hours step. You can add one window per load, or skip it and add windows later.
 
-### Fuel Mix Sensors (Real-time Generation)
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_fuel_mix_nuclear` | Nuclear generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_hydro` | Hydro generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_wind` | Wind generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_solar` | Solar generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_gas` | Gas generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_biofuel` | Biofuel generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_other` | Other generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_total` | Total generation | MW |
-| `sensor.ontario_energy_pricing_fuel_mix_renewable_percent` | Renewable % | % |
-| `sensor.ontario_energy_pricing_fuel_mix_carbon_intensity` | Grid carbon intensity | gCO₂/kWh |
+The total rate sensor calculates LMP + Global Adjustment + your admin fee. It does not include HST, delivery charges, or other line items from your bill.
 
-### Shadow Prices (Congestion Costs)
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_shadow_price_max` | Max shadow price (current hour) | $/MWh |
-| `sensor.ontario_energy_pricing_shadow_price_binding_constraints` | Count of binding constraints | count |
+Use **Configure** on the integration card to change the location, admin fee, or cheapest-hours windows. The **Reconfigure** button also edits the location and admin fee. Saving changes reloads the integration.
 
-### Intertie LMPs (Interchange Prices)
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_intertie_lmp_michigan` | Michigan intertie LMP | $/MWh |
-| `sensor.ontario_energy_pricing_intertie_lmp_new_york` | New York intertie LMP | $/MWh |
-| `sensor.ontario_energy_pricing_intertie_lmp_quebec` | Quebec intertie LMP | $/MWh |
-| `sensor.ontario_energy_pricing_intertie_lmp_manitoba` | Manitoba intertie LMP | $/MWh |
-| `sensor.ontario_energy_pricing_intertie_lmp_minnesota` | Minnesota intertie LMP | $/MWh |
+## Sensors
 
-### Reserve Prices (Operating Reserves)
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_reserve_price_10s` | 10-min spinning reserve | $/MWh |
-| `sensor.ontario_energy_pricing_reserve_price_10n` | 10-min non-spinning reserve | $/MWh |
-| `sensor.ontario_energy_pricing_reserve_price_30r` | 30-min operating reserve | $/MWh |
+Sensor entity IDs below are the IDs you get on a fresh install. Older installs can keep IDs with an `ontario_energy_pricing_` prefix. Check **Developer tools > States** if an ID does not match.
 
-### Transmission Outages
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_tx_outages_count` | Active outages count | count |
-| `sensor.ontario_energy_pricing_tx_outages_capacity_impact` | Total capacity impact | MW |
+| Entity ID | Name | What it reports |
+| --- | --- | --- |
+| `sensor.current_lmp` | Current LMP | Latest zonal LMP in ¢/kWh. Attributes include `lmp_mwh`, `delivery_hour`, `delivery_date`, and `trade_month`. |
+| `sensor.hour_average_lmp` | Hour Average LMP | Average LMP for the current delivery hour. |
+| `sensor.global_adjustment` | Global Adjustment | Current trade-month Global Adjustment in ¢/kWh. Attribute: `trade_month`. |
+| `sensor.total_rate` | Total Rate | LMP + Global Adjustment + admin fee in ¢/kWh. Attributes: `lmp_rate`, `ga_rate`, `admin_fee`. |
+| `sensor.forecast_today` | Forecast Today | Average predispatch price for today in ¢/kWh. Attributes include minimum and maximum price hours, and the cheapest 4, 8, and 16 hours. |
+| `sensor.forecast_tomorrow` | Forecast Tomorrow | Average day-ahead price for tomorrow in ¢/kWh. Attributes follow the same shape as today's forecast. |
 
-### Demand Zonal
-| Entity | Description | Unit |
-|--------|-------------|------|
-| `sensor.ontario_energy_pricing_demand_zonal_total` | Total Ontario demand | MW |
-| `sensor.ontario_energy_pricing_demand_zonal_toronto` | Toronto zone demand | MW |
-| `sensor.ontario_energy_pricing_demand_zonal_ottawa` | Ottawa zone demand | MW |
+All price sensors use `¢/kWh`, the measurement state class, and two decimal places. They deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency.
 
-### Binary Sensors (Automation Triggers)
-| Entity | Triggers ON When | Use Case |
-|--------|------------------|----------|
-| `binary_sensor.ontario_energy_pricing_cheapest_<name>` | Current hour in your cheapest N forecast hours | Pool pump, EV charger, AC pre-cool |
-| `binary_sensor.ontario_energy_pricing_price_negative` | **Price < 0¢/kWh** (get paid!) | Run everything, charge battery |
-| `binary_sensor.ontario_energy_pricing_grid_stressed` | High gas + low renewable = sustained high prices | Avoid starting loads |
-| `binary_sensor.ontario_energy_pricing_outage_risk` | High transmission outage capacity or count | Delay non-critical loads |
-| `binary_sensor.ontario_energy_pricing_congestion` | High shadow prices = transmission constraints | Shift flexible loads |
-| `binary_sensor.ontario_energy_pricing_intertie_arbitrage` | Large price spread between interties | Export/import power opportunities |
-| `binary_sensor.ontario_energy_pricing_demand_anomaly` | Unexpected demand surge | Pre-cool/pre-heat before peak |
+## Binary sensors
 
-> **Note:** For price thresholds (e.g., "run pool when < 5¢"), use `sensor.ontario_energy_pricing_total_rate` with `numeric_state` triggers in your automations — no dedicated sensors needed.
+| Entity ID | Default name | Turns on when |
+| --- | --- | --- |
+| `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured cheapest hours in today's predispatch forecast. |
+| `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
+| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, outage, shadow-price, or intertie signals suggests tight supply. |
+| `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
+| `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices indicate congestion or binding constraints. |
+| `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the built-in threshold. |
+| `binary_sensor.demand_anomaly` | Demand Anomaly | Zonal demand moves sharply away from its recent rolling average. It needs roughly two hours of demand history after startup before it can make a useful comparison. |
 
-## 🔥 Fuel Mix Dashboard (ApexCharts)
+Cheapest-hours sensors are created from the window name. For example, a window called `Pool Pump` normally gets `binary_sensor.cheapest_hours_pool_pump`. A name already in use is rejected.
 
-Create a beautiful real-time fuel mix chart using the ApexCharts card:
+> [!NOTE]
+> Sensor names are translated through Home Assistant's translation files. Binary sensor names are still literal English text (for example, `Cheapest Hours: Pool Pump`) because changing them would change existing entity IDs. If you use a non-English interface, binary sensor names will remain in English until a future registry migration.
+
+The advisory binary sensors are heuristics based on live market data. They are useful signals for automations, not predictions or guarantees. Each sensor exposes its inputs in attributes so you can inspect why it is on.
+
+## Cheapest hours windows
+
+A cheapest-hours window is a named load and a number of hours between 1 and 24. The default is 3 hours.
+
+- Add a window from the initial setup flow or from **Configure** on the integration card.
+- Window names must be unique.
+- The sensor looks at today's predispatch forecast, picks the cheapest N hours, and turns on while the current hour is in that set.
+- When the forecast updates, the selected hours can move. The sensor follows the latest forecast rather than locking in a morning selection.
+
+There is no dedicated price-threshold binary sensor. Use `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger when you want to switch at a specific price.
+
+## Automation examples
+
+This example runs a pool pump while its cheapest-hours sensor is on. It uses the trigger and service syntax supported by Home Assistant 2024.1 and later.
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  show: true
-  title: "Ontario Grid Fuel Mix (Real-time)"
-  show_states: true
-  colorize_states: true
-  - entity: sensor.ontario_energy_pricing_fuel_mix_nuclear
-    name: Nuclear
-    type: area
-    color: "#1f77b4"
-  - entity: sensor.ontario_energy_pricing_fuel_mix_hydro
-    name: Hydro
-    color: "#2ca02c"
-  - entity: sensor.ontario_energy_pricing_fuel_mix_wind
-    name: Wind
-    color: "#8c564b"
-  - entity: sensor.ontario_energy_pricing_fuel_mix_solar
-    name: Solar
-    color: "#ff7f0e"
-  - entity: sensor.ontario_energy_pricing_fuel_mix_gas
-    name: Gas
-    color: "#d62728"
-  - entity: sensor.ontario_energy_pricing_fuel_mix_biofuel
-    name: Biofuel
-    color: "#9467bd"
-group_by: stack
-start: day
+alias: Run pool pump in cheapest hours
+trigger:
+  - platform: state
+    entity_id: binary_sensor.cheapest_hours_pool_pump
+    to: "on"
+action:
+  - service: switch.turn_on
+    target:
+      entity_id: switch.pool_pump
 ```
 
-**Carbon Intensity Gauge:**
+Turn it off when the window ends with a second automation using `to: "off"` and `switch.turn_off`.
+
+This example starts a charger when the total rate drops below 5 ¢/kWh:
+
 ```yaml
-type: custom:apexcharts-card
-header:
-  show: true
-  title: "Grid Carbon Intensity"
-  show_states: true
-  - entity: sensor.ontario_energy_pricing_fuel_mix_carbon_intensity
-    name: gCO₂/kWh
-    type: radialBar
-    color: "#d62728"
-      val: true
-      name: true
+alias: Start EV charger below price threshold
+trigger:
+  - platform: numeric_state
+    entity_id: sensor.total_rate
+    below: 5
+action:
+  - service: switch.turn_on
+    target:
+      entity_id: switch.ev_charger
 ```
 
-**Renewable Percentage:**
-```yaml
-type: custom:apexcharts-card
-header:
-  show: true
-  title: "Renewable Energy %"
-  show_states: true
-  - entity: sensor.ontario_energy_pricing_fuel_mix_renewable_percent
-    name: Renewable %
-    type: radialBar
-    color: "#2ca02c"
-```
+Pick a threshold that makes sense for your bill. The total rate is based on wholesale components plus the admin fee you entered, so it is not a complete delivered price.
 
-## 💡 Automation Examples
+## Data sources and refresh
 
-### Pool Pump - Run During Cheapest Hours
-```yaml
-- alias: "Pool Pump - Optimal Schedule"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_cheapest_pool_pump
-      to: "on"
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_price_negative
-      to: "on"
-  condition: or
-    - condition: state
-      entity_id: binary_sensor.ontario_energy_pricing_cheapest_pool_pump
-      state: "on"
-    - condition: state
-      entity_id: binary_sensor.ontario_energy_pricing_price_negative
-      state: "on"
-    - condition: numeric_state
-      entity_id: sensor.ontario_energy_pricing_total_rate
-      below: 30
-  action:
-    - service: switch.turn_on
-      target: entity_id: switch.pool_pump
-```
+All data comes from public IESO report files. There is no reserve feed, and fuel mix, carbon intensity, shadow prices, and intertie prices are not exposed as standalone sensors. Those feeds are used by the advisory binary sensors.
 
-### Pool Pump - Stop When Expensive
-```yaml
-- alias: "Pool Pump - Avoid Peak Rates"
-  trigger:
-    - platform: numeric_state
-      entity_id: sensor.ontario_energy_pricing_total_rate
-      above: 30
-  action:
-    - service: switch.turn_off
-      target: entity_id: switch.pool_pump
-```
+| IESO feed | Used for | Update behaviour |
+| --- | --- | --- |
+| Realtime Ontario Zonal Price | Current LMP, hourly average LMP | Polled about every 4.5 minutes |
+| Global Adjustment | Monthly Global Adjustment | Changes monthly |
+| Predispatch | Today's forecast and cheapest-hours windows | Updated hourly |
+| Day-ahead | Tomorrow's forecast | Updated hourly |
+| Generator output | Fuel mix and carbon signals for grid stress | Polled with the coordinator |
+| Shadow prices | Congestion and grid stress | Polled with the coordinator |
+| Transmission outages | Transmission outage risk | Polled with the coordinator |
+| Transmission limits | Transmission outage risk | Polled with the coordinator |
+| Intertie LMP | Intertie arbitrage and grid stress | Polled with the coordinator |
+| Zonal demand | Demand anomaly | Polled with the coordinator |
 
-### EV Charger - Charge When Cheap
-```yaml
-- alias: "EV Charger - Smart Charging"
-  trigger:
-    - platform: numeric_state
-      entity_id: sensor.ontario_energy_pricing_total_rate
-      below: 5
-    - condition: state
-      entity_id: binary_sensor.ev_needs_charge
-      state: "on"
-  action:
-    - service: switch.turn_on
-      target: entity_id: switch.ev_charger
-```
+The coordinator schedules the polling and keeps the entities on one shared update. If a feed is slow or temporarily broken, the affected sensor can be unavailable or unknown while other sensors keep working.
 
-### AC Pre-cool Before Peak
-```yaml
-- alias: "AC - Pre-cool Before Peak"
-  trigger:
-    - platform: numeric_state
-      entity_id: sensor.ontario_energy_pricing_total_rate
-      below: 10
-    - condition: time
-      after: "12:00"
-      before: "18:00"
-  action:
-    - service: climate.set_temperature
-      target: entity_id: climate.main_floor
-      data:
-        temperature: 20  # Overcool by 2°C
-```
+## Service
 
-### AC Setback During Peak
-```yaml
-- alias: "AC - Setback During Expensive Hours"
-  trigger:
-    - platform: numeric_state
-      entity_id: sensor.ontario_energy_pricing_total_rate
-      above: 20
-  action:
-    - service: climate.set_temperature
-      target: entity_id: climate.main_floor
-      data:
-        temperature: 24  # Let temp drift up
-```
+`ontario_energy_pricing.refresh` requests an immediate refresh from IESO. It takes no fields. You can call it from **Developer tools > Actions** or from an automation. Because the integration allows only one entry, the service refreshes that entry's coordinator.
 
-### Negative Price = Get Paid to Consume
-```yaml
-- alias: "Negative Price - Run Everything"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_price_negative
-      to: "on"
-  action:
-    - service: switch.turn_on
-      target:
-        - switch.pool_pump
-        - switch.ev_charger
-        - switch.water_heater
-        - switch.battery_charge
-```
+## Troubleshooting
 
-### Outage Risk - Delay Non-Essential Loads
-```yaml
-- alias: "Delay Loads During High Outage Risk"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_outage_risk
-      to: "on"
-  action:
-    - service: input_boolean.turn_on
-      target: entity_id: input_boolean.outage_risk_mode
-    - wait_for_trigger:
-        - platform: state
-          entity_id: binary_sensor.ontario_energy_pricing_outage_risk
-          to: "off"
-        timeout: "06:00:00"
-      then:
-        - service: input_boolean.turn_off
-          target: entity_id: input_boolean.outage_risk_mode
-```
+### Entities are unavailable after setup
 
-### Congestion Pricing - Shift Flexible Loads
-```yaml
-- alias: "Shift Load During Congestion Pricing"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_congestion
-      to: "on"
-  action:
-    - service: climate.set_temperature
-      data:
-        temperature: "{{ (states('input_heater_temp') | float) - 2 }}"
-      target:
-        entity_id: climate.main_heater
-    - wait_for_trigger:
-        - platform: state
-          entity_id: binary_sensor.ontario_energy_pricing_congestion
-          to: "off"
-        timeout: "04:00:00"
-      then:
-        - service: climate.set_temperature
-          data:
-            temperature: "{{ states('input_heater_temp') | float }}"
-          target:
-            entity_id: climate.main_heater
-```
+The first refresh has to reach IESO. If Home Assistant cannot connect, the config entry waits for Home Assistant to retry and the entities stay unavailable in the meantime. Check the Home Assistant log for IESO connection or XML parsing errors, then verify that Home Assistant can reach `reports-public.ieso.ca`.
 
-### Intertie Arbitrage - Export Power When Profitable
-```yaml
-- alias: "Export Power During Intertie Arbitrage"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_intertie_arbitrage
-      to: "on"
-  action:
-    - service: switch.turn_on
-      target: entity_id: switch.battery_export_mode
-    - wait_for_trigger:
-        - platform: state
-          entity_id: binary_sensor.ontario_energy_pricing_intertie_arbitrage
-          to: "off"
-        timeout: "03:00:00"
-      then:
-        - service: switch.turn_off
-          target: entity_id: switch.battery_export_mode
-```
+### Global Adjustment shows unknown
 
-### Demand Anomaly - Pre-cool Before Unexpected Demand Surge
-```yaml
-- alias: "Pre-cool Before Demand Anomaly"
-  trigger:
-    - platform: state
-      entity_id: binary_sensor.ontario_energy_pricing_demand_anomaly
-      to: "on"
-  action:
-    - service: climate.set_temperature
-      target:
-        entity_id: climate.main_floor
-        temperature: 18  # Pre-cool by 4°C
-    - delay: "01:00:00"
-    - action:
-        - service: climate.set_temperature
-          target:
-            entity_id: climate.main_floor
-            temperature: 22  # Return to normal
-```
+The Global Adjustment feed is monthly and can be missing or delayed around a trade-month change. The sensor stays unknown until a valid value is parsed.
 
-## ⚙️ Config Options
+### Forecast sensors show unknown
 
-After setup, go to **Settings → Devices & Services → Ontario Energy Pricing → Configure**:
-- **Admin Fee** - Update retailer fee (¢/kWh)
-- **Add Cheapest Window** - Create binary sensor for pool pump (16h), EV (8h), AC (4h), etc.
-- **Remove Window** - Delete a sensor
+The predispatch and day-ahead feeds are occasionally late or unavailable. The forecast sensors return unknown when their feed has no usable data, and the cheapest-hours sensors cannot select hours until today's forecast is available.
 
-Each "cheapest window" sensor:
-- Turns ON during the N cheapest forecast hours (non-contiguous)
-- Named: `Cheapest N Hours (Pool Pump)` → entity `binary_sensor.ontario_energy_pricing_cheapest_pool_pump`
+### A negative price sensor is on, but the total rate is positive
 
-## 🔌 Service
+Negative LMP is possible. Global Adjustment and your admin fee are added to LMP in the total rate, so the total can stay above zero while LMP is negative.
 
-### Manual Refresh
-```yaml
-service: ontario_energy_pricing.refresh
-```
+### An entity ID is different from the table
 
-## 🔬 Data Sources (All Public, No Auth)
+Entity IDs can differ on existing installs, especially if they were created by an earlier version. Search for the entity's name in **Developer tools > States** and use the ID shown there in your automations. Renaming or re-adding a window can also create a new entity ID.
 
-| Feed | Purpose | IESO Feed |
-|------|---------|-----------|
-| Realtime Zonal LMP | Your zone's 5-min LMP | `RealtimeZonalEnergyPrices` |
-| Global Adjustment | Monthly GA rate | `GlobalAdjustment` |
-| Predispatch | Today's 24h forecast | `PredispHourlyOntarioZonalPrice` |
-| Day-Ahead | Tomorrow's 24h forecast | `DAHourlyOntarioZonalPrice` |
-| Gen Output | Real-time fuel mix | `GenOutputbyFuelHourly` |
-| Shadow Prices | Transmission constraint shadow prices | `RealtimeConstrShadowPrices` |
-| Tx Outages | Today's transmission outages | `TxOutagesTodayAll` |
-| Demand Zonal | 5-min demand by zone | `RealtimeDemandZonal` |
-| Intertie LMP | Real-time interchange LMP prices | `RealtimeIntertieLMP` |
-| Reserve Prices | Operating reserve LMP prices | `RealtimeORLMP` |
+### A cheapest-hours sensor is missing
 
-All published by [IESO](https://ieso.ca) - no API keys, no registration.
+Open the integration's **Configure** flow and check that the window still exists. Windows are stored in the config entry options. If you remove a window, its binary sensor is not recreated by the integration; remove the stale entity from the entity registry if you no longer need it.
 
-## 🗺️ Zone Mapping (Automatic)
+### Names are in English
 
-Your selected city → IESO zone:
-- **TORONTO**: Oakville, Toronto, Mississauga, Brampton, Hamilton, Burlington, etc.
-- **SOUTHWEST**: London, Kitchener, Waterloo, Windsor, Guelph, etc.
-- **OTTAWA**: Ottawa, Kanata, Orleans, Nepean, etc.
-- **NIAGARA**: Niagara Falls, St. Catharines, Welland, etc.
-- **EAST**: Kingston, Belleville, Peterborough, Cornwall
-- **ESSA**: Barrie, Orillia, Collingwood, Midland
-- **NORTHEAST**: Sudbury, North Bay, Timmins, Sault Ste. Marie
-- **NORTHWEST**: Thunder Bay, Kenora, Dryden
-- **WEST**: Owen Sound, Blue Mountains, Meaford
+Sensor display names use translations, but binary sensor names are literal English strings in this release. See the note in the binary sensors section.
 
-Unknown locations default to TORONTO with a warning.
+## Known limitations
 
-## 🔧 Troubleshooting
+- The integration reports wholesale price components, not a full electricity bill. HST, delivery, and other charges are out of scope.
+- One config entry and one location per Home Assistant instance.
+- The advisory binary sensors use thresholds tuned for Ontario conditions. They can be noisy and should not be treated as operational advice.
+- Fuel mix, carbon intensity, shadow prices, intertie prices, and reserve data do not have standalone sensors.
+- Demand anomaly detection needs a warm-up period after Home Assistant starts.
+- IESO can change report formats or URLs. A feed change can break parsing until the integration is updated.
+- Binary sensor names are kept in English for entity-ID compatibility.
 
-| Issue | Solution |
-|-------|----------|
-| Sensors "unavailable" | Check HA logs for IESO network errors; feeds update every 5 min |
-| GA "unknown" | IESO publishes monthly; retains prev month up to 7 days |
-| Rate seems wrong | Verify admin fee matches your bill; compare LMP at [IESO Market Data](https://www.ieso.ca/market-data) |
-| Binary sensor never ON | Check forecast availability in sensor attributes; forecast may not be published yet |
+## Removal
 
-## 📦 Installation Files
+1. Go to **Settings > Devices & services**, open **Ontario Energy Pricing**, and delete the integration.
+2. If you installed it manually, delete `custom_components/ontario_energy_pricing/`.
+3. If you installed it through HACS, uninstall it from HACS and restart Home Assistant.
 
-```
-custom_components/ontario_energy_pricing/
-├── __init__.py              # Integration entry point
-├── config_flow.py           # Setup + options flow (location dropdown, cheapest windows)
-├── const.py                 # Constants, zone mapping, location options
-├── coordinator.py           # Data coordinator (all IESO feeds)
-├── sensor.py                # Price and forecast sensors
-├── binary_sensor.py         # 7 binary sensors
-├── ieso_lmp.py              # Zone-aware LMP client
-├── ieso_ga.py               # Global Adjustment client
-├── ieso_predispatch.py      # Forecast client
-├── ieso_gen_output.py       # Fuel mix client
-├── ieso_shadow_prices.py    # Shadow prices client
-├── ieso_tx_outages.py       # Tx outages client
-├── ieso_demand_zonal.py     # Demand zonal client
-├── ieso_intertie_lmp.py     # Intertie LMP client
-├── ieso_reserves.py         # Reserve prices client
-├── models.py                # Data models (LMP, GA, fuel mix, forecasts)
-├── exceptions.py            # Custom exceptions
-├── strings.json             # UI strings
-├── translations/en.json     # English translations
-├── manifest.json            # HA manifest
-├── services.yaml            # Refresh service
-└── diagnostics.py           # HA diagnostics support
-```
+## Development
 
-## 🧪 Testing
+The integration lives in `custom_components/ontario_energy_pricing/`:
+
+- `config_flow.py` handles setup, reconfiguration, and the options flow
+- `coordinator.py` polls IESO and computes the sensor values
+- `sensor.py` and `binary_sensor.py` define the entities
+- `ieso_*.py` files contain one client per IESO feed
+- `models.py` holds the data models used by the coordinator and clients
+- `diagnostics.py` provides config-entry diagnostics
+- `strings.json` and `translations/en.json` hold the user-facing text
+- `tests/` contains the test suite
+
+Run the tests in a Home Assistant test environment with the test requirements installed:
 
 ```bash
-# Run unit tests
-python3 -m pytest tests/test_sensor.py tests/test_ieso_lmp.py tests/test_binary_sensors.py tests/test_shadow_prices.py tests/test_tx_outages.py tests/test_demand_zonal.py tests/test_models.py tests/test_const.py -v
+pip install -r tests/requirements-test.txt
+PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 ```
 
-Tests cover:
-- Location normalization (Toronto/London/Hamilton bug regression)
-- Zone mapping for 65 Ontario cities
-- Fuel mix carbon intensity
-- Binary sensor logic for all sensor types
-- New client parsing and data structures
-
-## 🤝 Contributing
-
-1. Fork the repo
-2. Create feature branch
-3. Add tests for new logic
-4. Ensure `python3 -m pytest` passes
-5. Submit PR
-
-## 📜 License
-
-MIT License - see [LICENSE]
-
-## 🙏 Credits
-
-- Data provided by [IESO](https://ieso.ca)
-- Built for Ontario homeowners wanting smarter energy costs
+The config-flow tests need Home Assistant's own test fixtures, so install the full test requirements rather than running them against a stub. Agent-facing conventions for this repository, including the DeepSeek Harness baseline and verification commands, are in [AGENTS.md](AGENTS.md).

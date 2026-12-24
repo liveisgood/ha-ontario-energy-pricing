@@ -1,44 +1,58 @@
-# lean-ctx — Token Optimization for Pi
+# Repository guide
 
-This project uses the **pi-lean-ctx** extension. It exposes `ctx_*` tools backed by **lean-ctx**,
-and runs an embedded MCP bridge (on by default) that holds a **persistent session cache**.
+This repository contains the Ontario Energy Pricing custom integration for Home Assistant. It reads public IESO data feeds for Ontario electricity prices, forecasts, and grid conditions.
 
-## What to do (as Pi agent)
+`README.md` is the user-facing document. Keep it aligned with the code when entities, options, services, or feeds change.
 
-Prefer the `ctx_*` tools over Pi's built-ins — only the `ctx_*` tools are compressed and cached;
-the native `read`/`bash`/`grep`/`find`/`ls` are **not** routed through lean-ctx in additive mode.
+## Working in DeepSeek Harness
 
-| Prefer | Over (native) | Why |
-|--------|---------------|-----|
-| `ctx_read` | `read`, `cat`/`head`/`tail` | Cached + compressed; unchanged re-reads cost ~13 tokens |
-| `ctx_shell` | `bash` | Shell output compressed via 95+ patterns |
-| `ctx_grep` | `grep` | Compact, ranked matches |
-| `ctx_find` | `find` | Compressed, .gitignore-aware |
-| `ctx_ls` | `ls` | Compact directory maps |
+In a DeepSeek Harness PTC session, `run_code` is the only top-level tool. Call the other tools from inside it, for example `await tools.read({ file_path: "..." })` or `await tools.apply_patch({ input: "..." })`.
 
-- Use `ctx_shell` for commands with side effects (build/test/git/etc.); set `raw=true` when exact
-  output matters.
-- Use `ctx_read` with `mode=full` for files you will edit, or `offset`/`limit` for line ranges —
-  both are cached through the bridge, so repeated reads stay cheap.
+Prefer `read`, `grep`, and `glob` over shell equivalents. Use `apply_patch` for multi-file or multi-region edits. Give `bash` both a `description` and a `command` every time.
 
-## Advanced lean-ctx commands
+Delegates and teammates do not run git. The lead owns staging, commits, and final verification. If a team is used, keep write scopes disjoint and agree on which files each member owns before editing.
 
-Prefer the `lean_ctx` tool (installed by the extension) to run `lean-ctx` directly:
+## Clean tree rules
 
-- `lean-ctx overview`
-- `lean-ctx session …`
-- `lean-ctx knowledge …`
-- `lean-ctx gain` / `lean-ctx stats`
-- `lean-ctx index …`
+- Never commit `__pycache__`, `.pyc`, `.pytest_cache`, or `.ruff_cache` contents.
+- Set `PYTHONDONTWRITEBYTECODE=1` for local Python commands.
+- Do not vendor test stubs or local virtual environments into the repository.
+- Keep `strings.json` and `translations/en.json` in sync when changing user-facing text.
 
-## MCP bridge
+## Tests
 
-The embedded bridge is on by default and shows up in `/lean-ctx` (it reports `connected` plus a
-tool count). To force the one-shot CLI path (no cross-call cache), set `LEAN_CTX_PI_ENABLE_MCP=0`.
+The full test environment needs the packages in `tests/requirements-test.txt`:
 
-<!-- lean-ctx -->
-## lean-ctx
+```bash
+pip install -r tests/requirements-test.txt
+PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
+```
 
-Prefer lean-ctx MCP tools over native equivalents for token savings.
-Full rules: @LEAN-CTX.md
-<!-- /lean-ctx -->
+The current DeepSeek Harness scratch baseline uses a minimal Home Assistant stub outside the repository:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/ha-stub /tmp/oep-venv/bin/python -m pytest tests/ -q -p no:cacheprovider
+```
+
+Expected baseline on the current code: 242 passed, 6 errors, 0 failed. The six errors are setup errors in `tests/test_config_flow.py` because the stub has neither Home Assistant's `hass` fixture nor `enable_custom_integrations`. Do not add fake fixtures to make those pass. Verify config-flow behaviour only in a real Home Assistant test environment with the full requirements.
+
+If the scratch stub or virtual environment is missing, install the full requirements and use that instead. Report the exact command and result; do not claim a passing suite when setup errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
+
+## Code conventions
+
+- The sensor metadata matrix in `tests/test_entity_metadata.py` must be updated whenever sensor or binary sensor metadata changes.
+- Price sensors use `¢/kWh` with the measurement state class and no device class.
+- Binary sensors use `BinarySensorDeviceClass.PROBLEM` only for genuine problem alerts.
+- Binary sensors currently override `name` with literal English text to keep entity IDs stable. Do not remove those overrides casually; it needs an entity registry migration first, and `quality_scale.yaml` records this as an open item.
+- Sensor unique IDs use their `translation_key`. Cheapest-hours binary sensors include the configured window name in their unique ID.
+- Preserve timezone-aware delivery-hour and data-staleness behaviour when touching the coordinator or feed clients.
+- Each IESO feed client lives in its own `ieso_*.py` module. The coordinator owns polling and shared state.
+- Keep `custom_components/ontario_energy_pricing/quality_scale.yaml` honest. Do not mark a quality rule done when the implementation does not meet it.
+
+## Product constraints
+
+- There is no reserve feed. Fuel mix, carbon, shadow prices, intertie prices, and demand data are used internally for advisory signals, not exposed as standalone sensors.
+- There is no dedicated price-threshold binary sensor; users combine `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger.
+- The integration is a single config entry. One location maps to one IESO zone.
+- The total rate includes LMP, Global Adjustment, and the configured admin fee only. Taxes, delivery, and other bill charges are excluded.
+- Cheapest-hours sensors follow today's predispatch forecast and update when the forecast updates.
