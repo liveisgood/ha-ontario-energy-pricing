@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from typing import Final
@@ -11,6 +10,7 @@ import aiohttp
 
 from .const import IESO_DEFAULT_TIMEOUT, LOGGER
 from .exceptions import IESOXMLParseError
+from .ieso_http import describe_error, fetch_text
 from .models import GlobalAdjustment
 
 IESO_GA_URL: Final = (
@@ -29,12 +29,15 @@ class IESOGlobalAdjustmentClient:
     async def async_get_current_rate(self) -> GlobalAdjustment:
         """Get current Global Adjustment rate from IESO."""
         try:
-            async with asyncio.timeout(IESO_DEFAULT_TIMEOUT):
-                async with self._session.get(IESO_GA_URL) as response:
-                    response.raise_for_status()
-                    xml_text = await response.text()
+            xml_text = await fetch_text(
+                self._session,
+                IESO_GA_URL,
+                total_timeout=IESO_DEFAULT_TIMEOUT,
+            )
         except Exception as err:
-            raise IESOXMLParseError(f"Failed to fetch IESO GA: {err}") from err
+            raise IESOXMLParseError(
+                f"Failed to fetch IESO GA: {describe_error(err)}"
+            ) from err
 
         return self._parse_ga_xml(xml_text)
 

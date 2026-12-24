@@ -6,7 +6,6 @@ Real feed format: CSV with columns Date,Hour,Interval,Ontario Demand,NORTHWEST,N
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
@@ -14,6 +13,7 @@ from typing import Final
 import aiohttp
 
 from .exceptions import IESOPredispatchError
+from .ieso_http import describe_error, fetch_text
 
 IESO_DEMAND_ZONAL_URL: Final = (
     "https://reports-public.ieso.ca/public/RealtimeDemandZonal/"
@@ -77,14 +77,12 @@ class IESODemandZonalClient:
     async def fetch(self) -> IESODemandZonalData:
         """Fetch and parse demand zonal data."""
         try:
-            async with self._session.get(
-                IESO_DEMAND_ZONAL_URL, timeout=self._timeout
-            ) as resp:
-                resp.raise_for_status()
-                content = await resp.text()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            content = await fetch_text(
+                self._session, IESO_DEMAND_ZONAL_URL, timeout=self._timeout
+            )
+        except Exception as err:
             raise IESOPredispatchError(
-                f"Failed to fetch demand zonal data: {err}"
+                f"Failed to fetch demand zonal data: {describe_error(err)}"
             ) from err
 
         return self._parse_csv(content)

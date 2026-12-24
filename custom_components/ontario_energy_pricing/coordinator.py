@@ -16,17 +16,14 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 from .const import DOMAIN, LOGGER, UPDATE_INTERVAL_LMP, get_zone_from_location
-from .exceptions import IESOLMPError, IESOXMLParseError
+from .exceptions import IESOLMPError, IESOPredispatchError, IESOXMLParseError
 from .ieso_demand_zonal import IESODemandZonalClient, IESODemandZonalData
 from .ieso_ga import IESOGlobalAdjustmentClient
 from .ieso_gen_output import IESOGenOutputClient, IESOGenOutputData
+from .ieso_http import describe_error
 from .ieso_intertie_lmp import IESOIntertieLMPClient, IESOIntertieLMPData
 from .ieso_lmp import IESOLMPClient
-from .ieso_predispatch import (
-    IESOForecastData,
-    IESOPredispatchClient,
-    IESOPredispatchError,
-)
+from .ieso_predispatch import IESOForecastData, IESOPredispatchClient
 from .ieso_shadow_prices import IESOShadowPricesClient, IESOShadowPricesData
 from .ieso_tx_limits import IESOTxLimitsClient, IESOTxLimitsData
 from .ieso_tx_outages import IESOTxOutagesClient, IESOTxOutagesData
@@ -47,9 +44,15 @@ def _unwrap(result: object, label: str) -> Any:
     """
     if isinstance(result, BaseException):
         if isinstance(result, IESOPredispatchError):
-            LOGGER.warning("Failed to fetch IESO %s: %s", label, result)
+            LOGGER.warning(
+                "Failed to fetch IESO %s: %s", label, describe_error(result)
+            )
         else:
-            LOGGER.warning("Unexpected error fetching IESO %s: %s", label, result)
+            LOGGER.warning(
+                "Unexpected error fetching IESO %s: %s",
+                label,
+                describe_error(result),
+            )
         return None
     return result
 
@@ -179,9 +182,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
 
     async def _async_update_data(self) -> OntarioEnergyPricingData:
         """Fetch all pricing data from IESO."""
-        assert self._lmp_client is not None
-        assert self._ga_client is not None
-        assert self._predisp_client is not None
+        if (
+            self._lmp_client is None
+            or self._ga_client is None
+            or self._predisp_client is None
+        ):
+            raise UpdateFailed("IESO clients are not initialized")
 
         # Fetch required data (LMP and GA) in parallel
         required_results = await asyncio.gather(
@@ -192,29 +198,29 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         lmp_result, ga_result = required_results
 
         # Check if LMP or GA failed
-        if isinstance(lmp_result, Exception):
+        if isinstance(lmp_result, BaseException):
             if isinstance(lmp_result, (IESOXMLParseError, IESOLMPError)):
                 raise UpdateFailed(
-                    f"Error fetching IESO LMP data: {lmp_result}"
+                    f"Error fetching IESO LMP data: {describe_error(lmp_result)}"
                 ) from lmp_result
             else:
                 raise UpdateFailed(
-                    f"Unexpected error fetching IESO LMP data: {lmp_result}"
+                    "Unexpected error fetching IESO LMP data: "
+                    f"{describe_error(lmp_result)}"
                 ) from lmp_result
-        if isinstance(ga_result, Exception):
+        if isinstance(ga_result, BaseException):
             if isinstance(ga_result, (IESOXMLParseError, IESOLMPError)):
                 raise UpdateFailed(
-                    f"Error fetching IESO GA data: {ga_result}"
+                    f"Error fetching IESO GA data: {describe_error(ga_result)}"
                 ) from ga_result
             else:
                 raise UpdateFailed(
-                    f"Unexpected error fetching IESO GA data: {ga_result}"
+                    "Unexpected error fetching IESO GA data: "
+                    f"{describe_error(ga_result)}"
                 ) from ga_result
 
         lmp_data = lmp_result
         ga_data = ga_result
-        assert not isinstance(lmp_data, BaseException)
-        assert not isinstance(ga_data, BaseException)
 
         # Track rolling price history for trend / grid-stress detection.
         self.recent_prices.append(lmp_data.current_lmp_kwh)
@@ -236,12 +242,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             if isinstance(forecast_today_result, IESOPredispatchError):
                 LOGGER.warning(
                     "Failed to fetch IESO predispatch forecast: %s",
-                    forecast_today_result,
+                    describe_error(forecast_today_result),
                 )
             else:
                 LOGGER.warning(
                     "Unexpected error fetching IESO predispatch forecast: %s",
-                    forecast_today_result,
+                    describe_error(forecast_today_result),
                 )
 
         if not isinstance(forecast_tomorrow_result, BaseException):
@@ -250,12 +256,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             if isinstance(forecast_tomorrow_result, IESOPredispatchError):
                 LOGGER.warning(
                     "Failed to fetch IESO day-ahead forecast: %s",
-                    forecast_tomorrow_result,
+                    describe_error(forecast_tomorrow_result),
                 )
             else:
                 LOGGER.warning(
                     "Unexpected error fetching IESO day-ahead forecast: %s",
-                    forecast_tomorrow_result,
+                    describe_error(forecast_tomorrow_result),
                 )
 
         # Fetch supplementary data (fuel mix, outages, shadow prices, intertie

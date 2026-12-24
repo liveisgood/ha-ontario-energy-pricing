@@ -5,7 +5,6 @@ Provides real-time and planned transmission outages from IESO.
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,6 +14,7 @@ import aiohttp
 
 from .const import IESO_LMP_NAMESPACE
 from .exceptions import IESOPredispatchError
+from .ieso_http import describe_error, fetch_text
 
 
 IESO_TX_OUTAGES_URL: Final = (
@@ -79,13 +79,13 @@ class IESOTxOutagesClient:
     async def fetch(self) -> IESOTxOutagesData:
         """Fetch and parse transmission outages data."""
         try:
-            async with self._session.get(
-                IESO_TX_OUTAGES_URL, timeout=self._timeout
-            ) as resp:
-                resp.raise_for_status()
-                content = await resp.text()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-            raise IESOPredispatchError(f"Failed to fetch tx outages: {err}") from err
+            content = await fetch_text(
+                self._session, IESO_TX_OUTAGES_URL, timeout=self._timeout
+            )
+        except Exception as err:
+            raise IESOPredispatchError(
+                f"Failed to fetch tx outages: {describe_error(err)}"
+            ) from err
 
         return self._parse_xml(content)
 
@@ -253,8 +253,6 @@ class IESOTxOutagesClient:
 
     async def _fetch_xml(self) -> str:
         """Fetch XML content."""
-        async with self._session.get(
-            IESO_TX_OUTAGES_URL, timeout=self._timeout
-        ) as resp:
-            resp.raise_for_status()
-            return await resp.text()
+        return await fetch_text(
+            self._session, IESO_TX_OUTAGES_URL, timeout=self._timeout
+        )

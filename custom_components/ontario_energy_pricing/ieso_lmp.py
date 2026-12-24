@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -17,6 +16,7 @@ from .const import (
     get_zone_from_location,
 )
 from .exceptions import IESOLMPError
+from .ieso_http import describe_error, fetch_text
 
 
 # Correct zonal feed with per-zone prices
@@ -96,12 +96,15 @@ class IESOLMPClient:
     async def async_get_current_lmp(self) -> IESOLMPData:
         """Fetch current LMP data for the configured zone."""
         try:
-            async with asyncio.timeout(IESO_DEFAULT_TIMEOUT):
-                async with self._session.get(IESO_ZONAL_LMP_URL) as response:
-                    response.raise_for_status()
-                    xml_text = await response.text()
+            xml_text = await fetch_text(
+                self._session,
+                IESO_ZONAL_LMP_URL,
+                total_timeout=IESO_DEFAULT_TIMEOUT,
+            )
         except Exception as err:
-            raise IESOLMPError(f"Failed to fetch IESO LMP: {err}") from err
+            raise IESOLMPError(
+                f"Failed to fetch IESO LMP: {describe_error(err)}"
+            ) from err
 
         return self._parse_lmp_xml(xml_text)
 

@@ -5,7 +5,6 @@ Provides real-time interchange LMP prices at interties from IESO.
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -15,6 +14,7 @@ import aiohttp
 
 from .const import IESO_LMP_NAMESPACE
 from .exceptions import IESOPredispatchError
+from .ieso_http import describe_error, fetch_text
 
 
 IESO_INTERTIE_LMP_URL: Final = (
@@ -82,14 +82,12 @@ class IESOIntertieLMPClient:
     async def fetch(self) -> IESOIntertieLMPData:
         """Fetch and parse intertie LMP data."""
         try:
-            async with self._session.get(
-                IESO_INTERTIE_LMP_URL, timeout=self._timeout
-            ) as resp:
-                resp.raise_for_status()
-                content = await resp.text()
-        except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+            content = await fetch_text(
+                self._session, IESO_INTERTIE_LMP_URL, timeout=self._timeout
+            )
+        except Exception as err:
             raise IESOPredispatchError(
-                f"Failed to fetch intertie LMP data: {err}"
+                f"Failed to fetch intertie LMP data: {describe_error(err)}"
             ) from err
 
         return self._parse_xml(content)

@@ -21,7 +21,6 @@ not trigger the zone-specific sensor.
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -30,6 +29,7 @@ from typing import Final
 import aiohttp
 
 from .exceptions import IESOPredispatchError
+from .ieso_http import TRANSIENT_ERRORS, fetch_text
 
 IESO_TX_LIMITS_URLS: Final = (
     "https://reports-public.ieso.ca/public/TxLimitsOutage0to2Days/"
@@ -136,12 +136,10 @@ class IESOTxLimitsClient:
 
         for url in IESO_TX_LIMITS_URLS:
             try:
-                async with self._session.get(
-                    url, timeout=self._timeout
-                ) as resp:
-                    resp.raise_for_status()
-                    content = await resp.text()
-            except (aiohttp.ClientError, asyncio.TimeoutError):
+                content = await fetch_text(
+                    self._session, url, timeout=self._timeout
+                )
+            except TRANSIENT_ERRORS:
                 # Best-effort: one feed failing shouldn't block the other.
                 continue
 

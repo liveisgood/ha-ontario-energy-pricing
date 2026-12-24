@@ -11,7 +11,6 @@ Conversion to c/kWh: $/MWh x 100c/$ / 1000kWh/MWh = $/MWh / 10
 
 from __future__ import annotations
 
-import asyncio
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -20,6 +19,8 @@ from typing import Final
 import aiohttp
 
 from .const import IESO_DEFAULT_TIMEOUT, IESO_LMP_NAMESPACE, LOGGER
+from .exceptions import IESOPredispatchError
+from .ieso_http import describe_error, fetch_text
 
 IESO_PREDISP_URL: Final = (
     "https://reports-public.ieso.ca/public/PredispHourlyOntarioZonalPrice/"
@@ -30,10 +31,6 @@ IESO_DA_URL: Final = (
     "https://reports-public.ieso.ca/public/DAHourlyOntarioZonalPrice/"
     "PUB_DAHourlyOntarioZonalPrice.xml"
 )
-
-
-class IESOPredispatchError(Exception):
-    """Error fetching or parsing IESO predispatch data."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,14 +133,17 @@ class IESOPredispatchClient:
             return None
 
     async def _fetch_xml(self, url: str) -> str:
-        """Fetch XML from IESO."""
+        """Fetch XML from IESO with bounded retry for transient failures."""
         try:
-            async with asyncio.timeout(IESO_DEFAULT_TIMEOUT):
-                async with self._session.get(url) as response:
-                    response.raise_for_status()
-                    return await response.text()
+            return await fetch_text(
+                self._session,
+                url,
+                total_timeout=IESO_DEFAULT_TIMEOUT,
+            )
         except Exception as err:
-            raise IESOPredispatchError(f"Failed to fetch IESO forecast: {err}") from err
+            raise IESOPredispatchError(
+                f"Failed to fetch IESO forecast: {describe_error(err)}"
+            ) from err
 
     def _parse_forecast_xml(self, xml_text: str, feed_name: str) -> IESOForecastData:
         """Parse IESO Predispatch/Day-Ahead XML.
