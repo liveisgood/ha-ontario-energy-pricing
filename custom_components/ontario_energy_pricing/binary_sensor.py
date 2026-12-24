@@ -6,6 +6,7 @@ import logging
 from collections import deque
 from datetime import datetime
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
@@ -15,6 +16,11 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+
+try:
+    from homeassistant.util import dt as dt_util
+except ImportError:  # pragma: no cover - minimal test stubs lack util.dt
+    dt_util = None
 
 from .const import (
     CONF_CHEAPEST_WINDOWS,
@@ -33,6 +39,101 @@ from .coordinator import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+
+def _local_now(hass: HomeAssistant | None) -> datetime:
+    """Return the current time in Home Assistant's configured timezone."""
+    if dt_util is not None:
+        return dt_util.now()
+    tz_name = getattr(getattr(hass, "config", None), "time_zone", None)
+    if isinstance(tz_name, str) and tz_name:
+        try:
+            return datetime.now(ZoneInfo(tz_name))
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+    return datetime.now().astimezone()
+
+
+def _forecast_is_for_local_today(forecast: Any, hass: HomeAssistant | None) -> bool:
+    """Return True when a forecast's delivery date is today's local date."""
+    if forecast is None:
+        return False
+    delivery_date = getattr(forecast, "delivery_date", None)
+    if not isinstance(delivery_date, str) or not delivery_date:
+        return False
+    return delivery_date == _local_now(hass).date().isoformat()
+
+
+def _current_ieso_hour(data: Any, hass: HomeAssistant | None) -> int:
+    """Return the current IESO delivery hour (1-24).
+
+    Prefer the delivery hour carried by the feed payload so the sensor aligns
+    with IESO's hour numbering instead of racing it with system time.  Fall
+    back to a timezone-aware local hour when the payload does not provide a
+    usable delivery hour.
+    """
+    delivery_hour = getattr(data, "delivery_hour", None)
+    if not isinstance(delivery_hour, bool):
+        try:
+            hour = int(delivery_hour)
+        except (TypeError, ValueError):
+            hour = None
+        if hour is not None and 1 <= hour <= 24:
+            return hour
+    return _local_now(hass).hour + 1
+
+
+def _shadow_price_summary(shadow_prices: Any) -> dict[str, Any]:
+    """Summarize IESO shadow price data.
+
+    Binding constraints are counted as distinct constraints with at least one
+    positive shadow-price interval (not as a count of binding intervals).
+    """
+    total_price = 0.0
+    interval_count = 0
+    max_price = 0.0
+    binding_interval_count = 0
+    binding_constraint_names: list[str] = []
+    constraint_details: list[dict[str, Any]] = []
+    for constraint_name, constraint in shadow_prices.constraints.items():
+        constraint_total = 0.0
+        constraint_count = 0
+        constraint_max = 0.0
+        constraint_binding = False
+        for hour_data in constraint.hourly_prices.values():
+            for price in hour_data.intervals.values():
+                constraint_total += price
+                constraint_count += 1
+                total_price += price
+                interval_count += 1
+                if price > 0:
+                    constraint_binding = True
+                    binding_interval_count += 1
+                if price > constraint_max:
+                    constraint_max = price
+                if price > max_price:
+                    max_price = price
+        if constraint_binding:
+            binding_constraint_names.append(constraint_name)
+        constraint_avg = (
+            constraint_total / constraint_count if constraint_count > 0 else 0.0
+        )
+        constraint_details.append(
+            {
+                "constraint": constraint_name,
+                "avg_price": round(constraint_avg, 2),
+                "max_price": round(constraint_max, 2),
+                "binding": constraint_binding,
+            }
+        )
+    constraint_details.sort(key=lambda item: item["max_price"], reverse=True)
+    return {
+        "avg_price": total_price / interval_count if interval_count > 0 else 0.0,
+        "max_price": max_price,
+        "binding_constraint_names": sorted(binding_constraint_names),
+        "binding_interval_count": binding_interval_count,
+        "constraint_details": constraint_details,
+    }
 
 
 async def async_setup_entry(
@@ -102,8 +203,14 @@ class OntarioCheapestHoursBinarySensor(
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.forecast_today:
             return None
+        if not _forecast_is_for_local_today(
+            data.forecast_today, getattr(self.coordinator, "hass", None)
+        ):
+            return None
 
-        current_hour = datetime.now().hour + 1  # IESO hour 1=00:00-01:00
+        current_hour = _current_ieso_hour(
+            data, getattr(self.coordinator, "hass", None)
+        )
         num_hours = self._window_config.get("window_hours", 16)
         return data.forecast_today.is_in_cheapest_hours(current_hour, num_hours)
 
@@ -113,8 +220,14 @@ class OntarioCheapestHoursBinarySensor(
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.forecast_today:
             return None
+        if not _forecast_is_for_local_today(
+            data.forecast_today, getattr(self.coordinator, "hass", None)
+        ):
+            return None
         num_hours = self._window_config.get("window_hours", 16)
-        current_hour = datetime.now().hour + 1  # IESO hour convention
+        current_hour = _current_ieso_hour(
+            data, getattr(self.coordinator, "hass", None)
+        )
         cheapest = data.forecast_today.cheapest_hours(num_hours)
         return {
             "cheapest_hours": sorted(cheapest),
@@ -244,15 +357,9 @@ class OntarioGridStressedSensor(
         # Signal 6: High shadow prices (>10 $/MWh average)
         shadow_price_high = False
         if data.shadow_prices:
-            # Calculate average shadow price across all constraints and intervals
-            total_price = 0.0
-            count = 0
-            for constraint in data.shadow_prices.constraints.values():
-                for hour_data in constraint.hourly_prices.values():
-                    for price in hour_data.intervals.values():
-                        total_price += price
-                        count += 1
-            avg_shadow_price = total_price / count if count > 0 else 0.0
+            avg_shadow_price = _shadow_price_summary(data.shadow_prices)[
+                "avg_price"
+            ]
             shadow_price_high = (
                 avg_shadow_price > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
             )
@@ -384,26 +491,20 @@ class OntarioGridStressedSensor(
             )
         # Add shadow prices attributes if available
         if data.shadow_prices:
-            # Calculate average shadow price across all constraints and intervals
-            total_price = 0.0
-            count = 0
-            max_price = 0.0
-            binding_constraints = 0
-            for constraint in data.shadow_prices.constraints.values():
-                for hour_data in constraint.hourly_prices.values():
-                    for price in hour_data.intervals.values():
-                        total_price += price
-                        count += 1
-                        if price > 0:
-                            binding_constraints += 1
-                        if price > max_price:
-                            max_price = price
-            avg_shadow_price = total_price / count if count > 0 else 0.0
+            shadow_summary = _shadow_price_summary(data.shadow_prices)
+            binding_constraint_names = shadow_summary[
+                "binding_constraint_names"
+            ]
             attrs.update(
                 {
-                    "shadow_price_avg": round(avg_shadow_price, 2),
-                    "shadow_price_max": round(max_price, 2),
-                    "shadow_price_binding_constraints": binding_constraints,
+                    "shadow_price_avg": round(shadow_summary["avg_price"], 2),
+                    "shadow_price_max": round(shadow_summary["max_price"], 2),
+                    "shadow_price_binding_constraints": len(
+                        binding_constraint_names
+                    ),
+                    "shadow_price_binding_intervals": shadow_summary[
+                        "binding_interval_count"
+                    ],
                 }
             )
         # Add intertie LMP attributes if available
@@ -534,25 +635,12 @@ class OntarioCongestionPricingBinarySensor(
         if not data or not data.shadow_prices:
             return None
 
-        # Calculate average shadow price, max shadow price, and binding constraints count
-        total_price = 0.0
-        count = 0
-        max_price = 0.0
-        binding_constraints = 0
-        for constraint in data.shadow_prices.constraints.values():
-            for hour_data in constraint.hourly_prices.values():
-                for price in hour_data.intervals.values():
-                    total_price += price
-                    count += 1
-                    if price > 0:
-                        binding_constraints += 1
-                    if price > max_price:
-                        max_price = price
-        avg_shadow_price = total_price / count if count > 0 else 0.0
+        shadow_summary = _shadow_price_summary(data.shadow_prices)
+        binding_constraints = len(shadow_summary["binding_constraint_names"])
 
         is_high = (
-            avg_shadow_price > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
-            or max_price > DEFAULT_SHADOW_PRICE_MAX_THRESHOLD
+            shadow_summary["avg_price"] > DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD
+            or shadow_summary["max_price"] > DEFAULT_SHADOW_PRICE_MAX_THRESHOLD
             or binding_constraints > DEFAULT_BINDING_CONSTRAINTS_THRESHOLD
         )
 
@@ -569,44 +657,17 @@ class OntarioCongestionPricingBinarySensor(
         data: OntarioEnergyPricingData | None = self.coordinator.data
         if not data or not data.shadow_prices:
             return None
-        # Calculate average shadow price, max shadow price, and binding constraints count
-        total_price = 0.0
-        count = 0
-        max_price = 0.0
-        binding_constraints = 0
-        constraint_details = []
-        for constraint_name, constraint in data.shadow_prices.constraints.items():
-            constraint_max = 0.0
-            constraint_count = 0
-            constraint_total = 0.0
-            for hour_data in constraint.hourly_prices.values():
-                for price in hour_data.intervals.values():
-                    constraint_total += price
-                    constraint_count += 1
-                    if price > 0:
-                        binding_constraints += 1
-                    if price > constraint_max:
-                        constraint_max = price
-                    if price > max_price:
-                        max_price = price
-            constraint_avg = (
-                constraint_total / constraint_count if constraint_count > 0 else 0.0
-            )
-            constraint_details.append(
-                {
-                    "constraint": constraint_name,
-                    "avg_price": round(constraint_avg, 2),
-                    "max_price": round(constraint_max, 2),
-                }
-            )
-        # Sort constraint details by max price descending
-        constraint_details.sort(key=lambda x: x["max_price"], reverse=True)
-        avg_shadow_price = total_price / count if count > 0 else 0.0
+        shadow_summary = _shadow_price_summary(data.shadow_prices)
+        binding_constraint_names = shadow_summary["binding_constraint_names"]
         return {
-            "shadow_price_avg": round(avg_shadow_price, 2),
-            "shadow_price_max": round(max_price, 2),
-            "shadow_price_binding_constraints": binding_constraints,
-            "top_constraints": constraint_details[:5],  # Top 5 constraints by max price
+            "shadow_price_avg": round(shadow_summary["avg_price"], 2),
+            "shadow_price_max": round(shadow_summary["max_price"], 2),
+            "shadow_price_binding_constraints": len(binding_constraint_names),
+            "shadow_price_binding_intervals": shadow_summary[
+                "binding_interval_count"
+            ],
+            "binding_constraint_names": binding_constraint_names,
+            "top_constraints": shadow_summary["constraint_details"][:5],
         }
 
 
@@ -771,14 +832,26 @@ class OntarioDemandAnomalyBinarySensor(
         total_demand = sum(
             zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
         )
-        # Compute median of recent history (including current if we have added it)
-        # We'll compute median of the history deque
+        latest_ts = (
+            data.demand_zonal.demand_data[0].timestamp
+            if data.demand_zonal.demand_data
+            else None
+        )
         history_list = list(self._recent_total_demand)
+        # Detection compares the current interval against *previous* intervals.
+        # If is_on has already recorded the current interval at the deque tail,
+        # exclude it so the reported median matches the detection baseline.
+        if (
+            history_list
+            and latest_ts is not None
+            and self._last_demand_ts == latest_ts
+        ):
+            history_list = history_list[:-1]
         if not history_list:
             median_demand = 0.0
         else:
             sorted_history = sorted(history_list)
-            median_demand = sorted_history[len(history_list) // 2]
+            median_demand = sorted_history[len(sorted_history) // 2]
         return {
             "total_demand_mw": round(total_demand, 1),
             "recent_median_demand_mw": round(median_demand, 1),
