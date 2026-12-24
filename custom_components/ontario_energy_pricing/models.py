@@ -10,7 +10,7 @@ from datetime import datetime
 class GlobalAdjustment:
     """Global Adjustment rate from IESO."""
 
-    rate: float  # $/MWh - straight from IESO XML (FirstEstimateRate)
+    rate: float  # $/kWh - converted from IESO XML FirstEstimateRate ($/MWh) by dividing by 1000
     trade_month: str  # YYYY-MM
     last_updated: datetime
 
@@ -43,50 +43,6 @@ class AdminFeeConfig:
         """Validate the admin fee."""
         if self.rate < 0:
             raise ValueError(f"Admin fee cannot be negative: {self.rate}")
-
-
-@dataclass(frozen=True, slots=True)
-class VGForecastData:
-    """Variable Generation (Solar/Wind) forecast data."""
-
-    forecast_timestamp: datetime
-    solar_forecast_mw: dict[int, float]  # hour (1-24) -> MW
-    wind_forecast_mw: dict[int, float]  # hour (1-24) -> MW
-
-    def total_vg_mw(self, hour: int) -> float:
-        """Total VG forecast for a specific hour."""
-        return self.solar_forecast_mw.get(hour, 0.0) + self.wind_forecast_mw.get(
-            hour, 0.0
-        )
-
-    def is_high_vg_hour(self, hour: int, threshold_mw: float = 1000.0) -> bool:
-        """Check if hour has high variable generation."""
-        return self.total_vg_mw(hour) >= threshold_mw
-
-    def negative_price_probability(self, hour: int) -> float:
-        """
-        Estimate probability of negative prices based on VG forecast.
-
-        Heuristic based on VG level and time of day.
-        """
-        vg_mw = self.total_vg_mw(hour)
-
-        if vg_mw >= 3000:
-            base_prob = 0.7
-        elif vg_mw >= 2000:
-            base_prob = 0.4
-        elif vg_mw >= 1000:
-            base_prob = 0.15
-        else:
-            base_prob = 0.02
-
-        # Adjust for hour (shoulder hours more likely negative)
-        if 2 <= hour <= 5:  # Overnight minimum demand
-            base_prob *= 1.5
-        elif 10 <= hour <= 16:  # Solar peak hours
-            base_prob *= 1.3
-
-        return min(base_prob, 0.95)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,13 +118,3 @@ class FuelMixData:
             + self.other_mw * emission_factors["other"]
         )
         return total_gco2 / self.total_mw
-
-
-@dataclass(frozen=True, slots=True)
-class PriceThresholds:
-    """Configurable price thresholds for automation triggers."""
-
-    pool_pump_on_below: float = 5.0  # ¢/kWh - turn pool pump ON below this
-    ac_precool_below: float = 10.0  # ¢/kWh - allow AC pre-cool below this
-    ac_setback_above: float = 20.0  # ¢/kWh - setback AC above this
-    shed_all_above: float = 30.0  # ¢/kWh - shed all discretionary loads above this

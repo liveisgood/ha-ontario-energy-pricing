@@ -34,49 +34,15 @@ CONF_LOCATION: Final = "location"
 CONF_WINDOW_HOURS: Final = "window_hours"
 CONF_CHEAPEST_WINDOWS: Final = "cheapest_windows"
 
-# Outage Risk Sensor Thresholds
-CONF_OUTAGE_CAPACITY_THRESHOLD: Final = "outage_capacity_threshold"
+# Threshold defaults used by binary_sensor.py (option-flow keys/bounds are not exposed)
 DEFAULT_OUTAGE_CAPACITY_THRESHOLD: Final = 500.0  # MW
-MIN_OUTAGE_CAPACITY_THRESHOLD: Final = 0.0
-MAX_OUTAGE_CAPACITY_THRESHOLD: Final = 2000.0
-
-CONF_OUTAGE_COUNT_THRESHOLD: Final = "outage_count_threshold"
 DEFAULT_OUTAGE_COUNT_THRESHOLD: Final = 5  # count
-MIN_OUTAGE_COUNT_THRESHOLD: Final = 0
-MAX_OUTAGE_COUNT_THRESHOLD: Final = 50
-
-# Congestion Pricing Sensor Thresholds
-CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = "shadow_price_average_threshold"
 DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 10.0  # $/MWh
-MIN_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 0.0
-MAX_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 100.0
-
-CONF_SHADOW_PRICE_MAX_THRESHOLD: Final = "shadow_price_max_threshold"
 DEFAULT_SHADOW_PRICE_MAX_THRESHOLD: Final = 20.0  # $/MWh
-MIN_SHADOW_PRICE_MAX_THRESHOLD: Final = 0.0
-MAX_SHADOW_PRICE_MAX_THRESHOLD: Final = 100.0
-
-CONF_BINDING_CONSTRAINTS_THRESHOLD: Final = "binding_constraints_threshold"
 DEFAULT_BINDING_CONSTRAINTS_THRESHOLD: Final = 3  # count
-MIN_BINDING_CONSTRAINTS_THRESHOLD: Final = 0
-MAX_BINDING_CONSTRAINTS_THRESHOLD: Final = 20
-
-# Intertie Arbitrage Sensor Thresholds
-CONF_ARBITRAGE_SPREAD_THRESHOLD: Final = "arbitrage_spread_threshold"
 DEFAULT_ARBITRAGE_SPREAD_THRESHOLD: Final = 15.0  # $/MWh
-MIN_ARBITRAGE_SPREAD_THRESHOLD: Final = 0.0
-MAX_ARBITRAGE_SPREAD_THRESHOLD: Final = 100.0
-
-# Demand Anomaly Sensor Thresholds
-CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = "demand_anomaly_threshold_percent"
 DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 20.0  # %
-MIN_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 0.0
-MAX_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 100.0
-
-CONF_DEMAND_HISTORY_SIZE: Final = "demand_history_size"
 DEFAULT_DEMAND_HISTORY_SIZE: Final = 27  # intervals (~2 hours at 5-min intervals)
-MIN_DEMAND_HISTORY_SIZE: Final = 5
-MAX_DEMAND_HISTORY_SIZE: Final = 100
 
 # Entity IDs
 SENSOR_CURRENT_LMP: Final = "current_lmp"
@@ -186,6 +152,19 @@ LOCATION_TO_ZONE: Final = {
 LOCATION_OPTIONS: Final = sorted(LOCATION_TO_ZONE.keys())
 
 
+def _normalize_location(location: str) -> str:
+    """Normalize a location for lookup.
+
+    Lowercases, treats hyphens as spaces, collapses whitespace, and strips
+    trailing province tokens ("ontario" / "on") as whole words.
+    """
+    normalized = " ".join(location.lower().replace("-", " ").split())
+    tokens = normalized.split()
+    while tokens and tokens[-1] in {"ontario", "on"}:
+        tokens.pop()
+    return " ".join(tokens)
+
+
 def get_zone_from_location(location: str) -> str:
     """
     Map a location string to an IESO zone.
@@ -199,19 +178,17 @@ def get_zone_from_location(location: str) -> str:
     if not location:
         return "TORONTO"
 
-    # Normalize: lowercase, remove "ontario" and "on" as whole words only
-    normalized = location.lower()
-    # Remove "ontario" as whole word
-    normalized = " ".join(w for w in normalized.split() if w not in {"ontario", "on"})
-    normalized = normalized.strip()
+    normalized = _normalize_location(location)
 
-    # Try exact match first
-    if normalized in LOCATION_TO_ZONE:
-        return LOCATION_TO_ZONE[normalized]
+    # Try exact match first (normalizing both sides so hyphen/space variants
+    # such as "niagara-on-the-lake" and "niagara on the lake" are equivalent)
+    for city, zone in LOCATION_TO_ZONE.items():
+        if _normalize_location(city) == normalized:
+            return zone
 
     # Try partial match (e.g., "oakville, ontario" -> "oakville")
     for city, zone in LOCATION_TO_ZONE.items():
-        if city in normalized:
+        if _normalize_location(city) in normalized:
             return zone
 
     # Default to Toronto (most populous)

@@ -6,7 +6,7 @@ logging.basicConfig(level=logging.WARNING)
 
 # Load the const module directly
 with open(
-    "/home/dmalloc/pidev/custom_components/ontario_energy_pricing/const.py", "r"
+    "custom_components/ontario_energy_pricing/const.py", "r"
 ) as f:
     code = f.read()
 
@@ -155,6 +155,22 @@ def test_no_ontario_on_substring_bug():
     get_zone_from_location("Simcoe")
 
 
+def test_niagara_on_the_lake_spaces_and_hyphens():
+    """Both space- and hyphen-separated Niagara-on-the-Lake forms map to NIAGARA."""
+    assert get_zone_from_location("niagara on the lake") == "NIAGARA"
+    assert get_zone_from_location("niagara-on-the-lake") == "NIAGARA"
+    assert get_zone_from_location("Niagara on the Lake, Ontario") == "NIAGARA"
+    assert get_zone_from_location("Niagara-on-the-Lake, ON") == "NIAGARA"
+
+
+def test_hyphen_and_extra_whitespace_normalization():
+    """Hyphens act as spaces and extra whitespace is collapsed."""
+    assert get_zone_from_location("niagara  on  the  lake") == "NIAGARA"
+    assert get_zone_from_location("  niagara - on - the - lake  ") == "NIAGARA"
+    assert get_zone_from_location("wasaga-beach") == "ESSA"
+    assert get_zone_from_location("blue-mountains") == "WEST"
+
+
 if __name__ == "__main__":
     # Run tests
     test_known_locations_map_to_correct_zone()
@@ -177,5 +193,11 @@ if __name__ == "__main__":
 
     test_no_ontario_on_substring_bug()
     print("✅ test_no_ontario_on_substring_bug passed")
+
+    test_niagara_on_the_lake_spaces_and_hyphens()
+    print("✅ test_niagara_on_the_lake_spaces_and_hyphens passed")
+
+    test_hyphen_and_extra_whitespace_normalization()
+    print("✅ test_hyphen_and_extra_whitespace_normalization passed")
 
     print("\n🎉 All tests passed!")

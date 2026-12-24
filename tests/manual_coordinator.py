@@ -35,19 +35,17 @@ async def test_coordinator_pipeline():
         from custom_components.ontario_energy_pricing.ieso_lmp import IESOLMPClient
         from custom_components.ontario_energy_pricing.ieso_ga import IESOGlobalAdjustmentClient
         from custom_components.ontario_energy_pricing.ieso_predispatch import IESOPredispatchClient
-        from custom_components.ontario_energy_pricing.ieso_vg_forecast import IESOVGforecastClient
         from custom_components.ontario_energy_pricing.ieso_gen_output import IESOGenOutputClient
         from custom_components.ontario_energy_pricing.ieso_reserves import IESOReservePricesClient
         from custom_components.ontario_energy_pricing.ieso_shadow_prices import IESOShadowPricesClient
         from custom_components.ontario_energy_pricing.ieso_tx_outages import IESOTxOutagesClient
         from custom_components.ontario_energy_pricing.ieso_demand_zonal import IESODemandZonalClient
         from custom_components.ontario_energy_pricing.ieso_intertie_lmp import IESOIntertieLMPClient
-        from custom_components.ontario_energy_pricing.models import VGForecastData, FuelMixData
+        from custom_components.ontario_energy_pricing.models import FuelMixData
 
         lmp_client = IESOLMPClient(session, location="Oakville")
         ga_client = IESOGlobalAdjustmentClient(session)
         predisp_client = IESOPredispatchClient(session)
-        vg_client = IESOVGforecastClient(session)
         gen_client = IESOGenOutputClient(session)
         reserve_client = IESOReservePricesClient(session)
         shadow_client = IESOShadowPricesClient(session)
@@ -61,7 +59,6 @@ async def test_coordinator_pipeline():
         optional_results = await asyncio.gather(
             predisp_client.async_get_predispatch(),
             predisp_client.async_get_day_ahead(),
-            vg_client.fetch(),
             gen_client.fetch(),
             reserve_client.fetch(),
             shadow_client.fetch(),
@@ -72,7 +69,7 @@ async def test_coordinator_pipeline():
         )
 
         (forecast_today_result, forecast_tomorrow_result,
-         vg_result, gen_result, reserve_result,
+         gen_result, reserve_result,
          shadow_prices_result, tx_outages_result,
          demand_zonal_result, intertie_lmp_result) = optional_results
 
@@ -83,7 +80,6 @@ async def test_coordinator_pipeline():
               f"rate=${ga_data.rate}/MWh, month={ga_data.trade_month}")
         check("Forecast today", not isinstance(forecast_today_result, Exception),
               f"{len(forecast_today_result.hours)} hours" if not isinstance(forecast_today_result, Exception) else "")
-        check("VG forecast", not isinstance(vg_result, Exception), "")
         check("Fuel mix", not isinstance(gen_result, Exception), "")
         check("Reserves", not isinstance(reserve_result, Exception), "")
         check("Shadow prices", not isinstance(shadow_prices_result, Exception), "")
@@ -93,24 +89,6 @@ async def test_coordinator_pipeline():
 
         # Step 2: Build OntarioEnergyPricingData (same as coordinator does)
         print("\nStep 2: Building OntarioEnergyPricingData...")
-        vg_forecast = None
-        if not isinstance(vg_result, Exception):
-            ieso_vg = vg_result
-            today = ieso_vg.forecast_timestamp.date()
-            vg_forecast = VGForecastData(
-                forecast_timestamp=ieso_vg.forecast_timestamp,
-                solar_forecast_mw={
-                    h: ieso_vg.get_solar_total_mw(
-                        datetime.combine(today, datetime.min.time()), h
-                    ) for h in range(1, 25)
-                },
-                wind_forecast_mw={
-                    h: ieso_vg.get_wind_total_mw(
-                        datetime.combine(today, datetime.min.time()), h
-                    ) for h in range(1, 25)
-                },
-            )
-
         fuel_mix = None
         if not isinstance(gen_result, Exception):
             ieso_gen = gen_result
@@ -144,7 +122,6 @@ async def test_coordinator_pipeline():
             ],
             forecast_today=forecast_today_result if not isinstance(forecast_today_result, Exception) else None,
             forecast_tomorrow=forecast_tomorrow_result if not isinstance(forecast_tomorrow_result, Exception) else None,
-            vg_forecast=vg_forecast,
             fuel_mix=fuel_mix,
             shadow_prices=shadow_prices_result if not isinstance(shadow_prices_result, Exception) else None,
             tx_outages=tx_outages_result if not isinstance(tx_outages_result, Exception) else None,
@@ -195,13 +172,6 @@ async def test_coordinator_pipeline():
                 lmp = data.intertie_lmp.get_current_interval_lmp(points[0])
                 if lmp is not None:
                     test_cases.append((f"intertie_{points[0]}_lmp", lambda d: lmp, float))
-        if data.vg_forecast:
-            current_hour = datetime.now().hour
-            ieso_hour = current_hour if current_hour > 0 else 24
-            test_cases.append(("vg_solar_mw", lambda d: d.vg_forecast.solar_forecast_mw.get(ieso_hour, 0.0), float))
-            test_cases.append(("vg_wind_mw", lambda d: d.vg_forecast.wind_forecast_mw.get(ieso_hour, 0.0), float))
-            test_cases.append(("vg_total_mw", lambda d: data.vg_forecast.solar_forecast_mw.get(ieso_hour, 0.0) + data.vg_forecast.wind_forecast_mw.get(ieso_hour, 0.0), float))
-
         for name, accessor, expected_type in test_cases:
             try:
                 val = accessor(data)

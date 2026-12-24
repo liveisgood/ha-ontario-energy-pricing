@@ -121,23 +121,6 @@ async def test_ieso_fuel_mix():
         return data
 
 
-async def test_ieso_vg_forecast():
-    """Test the variable generation forecast feed."""
-    from custom_components.ontario_energy_pricing.ieso_vg_forecast import IESOVGforecastClient
-
-    async with aiohttp.ClientSession() as session:
-        client = IESOVGforecastClient(session)
-        data = await client.fetch()
-
-        print(f"  Forecast Timestamp: {data.forecast_timestamp}")
-        for hour in [1, 6, 12, 18]:
-            solar = data.get_solar_total_mw(datetime.now(), hour)
-            wind = data.get_wind_total_mw(datetime.now(), hour)
-            print(f"  Hour {hour}: solar={solar:.0f} MW, wind={wind:.0f} MW")
-
-        return data
-
-
 async def test_ieso_shadow_prices():
     """Test the shadow prices feed."""
     from custom_components.ontario_energy_pricing.ieso_shadow_prices import IESOShadowPricesClient
@@ -267,7 +250,6 @@ async def run_all():
         ("IESO Global Adjustment", test_ieso_ga),
         ("IESO Predispatch Forecast", test_ieso_forecast),
         ("IESO Fuel Mix", test_ieso_fuel_mix),
-        ("IESO VG Forecast", test_ieso_vg_forecast),
         ("IESO Shadow Prices", test_ieso_shadow_prices),
         ("IESO Transmission Outages", test_ieso_tx_outages),
         ("IESO Demand Zonal", test_ieso_demand_zonal),
