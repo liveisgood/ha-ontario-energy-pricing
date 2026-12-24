@@ -64,17 +64,23 @@
       "cheapest_hours": {
         "name": "Cheapest {hours}h ({name})"
       },
-      "price_below": {
-        "name": "Price Below {threshold} ({name})"
-      },
-      "price_above": {
-        "name": "Price Above {threshold} ({name})"
-      },
-      "price_negative": {
+      "negative_price": {
         "name": "Negative Price (Get Paid)"
       },
       "grid_stressed": {
         "name": "Grid Stressed (High Prices Likely)"
+      },
+      "outage_risk": {
+        "name": "Transmission Outage Risk"
+      },
+      "congestion_pricing": {
+        "name": "Congestion Pricing"
+      },
+      "intertie_arbitrage": {
+        "name": "Intertie Arbitrage Opportunity"
+      },
+      "demand_anomaly": {
+        "name": "Demand Anomaly"
       }
     },
     "sensor": {
@@ -89,6 +95,12 @@
       },
       "total_rate": {
         "name": "Total Rate"
+      },
+      "forecast_today": {
+        "name": "Forecast Today"
+      },
+      "forecast_tomorrow": {
+        "name": "Forecast Tomorrow"
       }
     }
   },
