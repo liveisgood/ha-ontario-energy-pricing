@@ -5,6 +5,7 @@ from __future__ import annotations
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from homeassistant.const import Platform
 
 from custom_components.ontario_energy_pricing import (
     async_setup_entry,
@@ -89,5 +90,5 @@ async def test_async_unload_entry_success(mock_hass, mock_config_entry) -> None:
 
         assert result is True
         mock_unload.assert_called_once_with(
-            mock_config_entry, ["sensor", "binary_sensor"]
+            mock_config_entry, [Platform.SENSOR, Platform.BINARY_SENSOR]
         )

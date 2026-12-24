@@ -6,7 +6,6 @@ import traceback
 from typing import Any
 
 from homeassistant.components.sensor import (
-    SensorDeviceClass,
     SensorEntity,
     SensorStateClass,
 )
@@ -51,6 +50,8 @@ async def async_setup_entry(
             OntarioHourAverageLMPSensor(coordinator),
             OntarioGlobalAdjustmentSensor(coordinator),
             OntarioTotalRateSensor(coordinator),
+            OntarioForecastTodaySensor(coordinator),
+            OntarioForecastTomorrowSensor(coordinator),
         ]
         LOGGER.debug(
             "[SENSOR] Created %d entities: %s",
@@ -82,7 +83,6 @@ class OntarioEnergyPricingSensor(CoordinatorEntity, SensorEntity):
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = "¢/kWh"
-    _attr_device_class = SensorDeviceClass.MONETARY
 
     def __init__(
         self,
@@ -209,7 +209,6 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
 
     _attr_icon = "mdi:weather-sunny"
     _attr_native_unit_of_measurement = "¢/kWh"
-    _attr_device_class = SensorDeviceClass.MONETARY
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the today's forecast sensor."""
@@ -246,7 +245,6 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
 
     _attr_icon = "mdi:weather-partly-cloudy"
     _attr_native_unit_of_measurement = "¢/kWh"
-    _attr_device_class = SensorDeviceClass.MONETARY
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the tomorrow's forecast sensor."""

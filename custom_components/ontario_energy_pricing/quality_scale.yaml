@@ -141,7 +141,7 @@ rules:
     comment: Sensors are primary entities
   entity-device-class:
     status: done
-    comment: Uses SensorDeviceClass.MONETARY
+    comment: Price sensors omit device_class (¢/kWh is not ISO 4217); binary sensors use PROBLEM where a problem is signaled
   entity-disabled-by-default:
     status: exempt
     comment: All sensors are primary
