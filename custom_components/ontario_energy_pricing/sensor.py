@@ -82,7 +82,12 @@ class OntarioEnergyPricingSensor(CoordinatorEntity, SensorEntity):
 
     _attr_has_entity_name = True
     _attr_state_class = SensorStateClass.MEASUREMENT
+    # ¢/kWh is not an ISO 4217 currency and HA has no energy-price device
+    # class, so these sensors intentionally declare no device_class. An
+    # arbitrary unit is valid without a device class.
     _attr_native_unit_of_measurement = "¢/kWh"
+    # Prices are shown with two decimals (e.g. 5.24 ¢/kWh).
+    _attr_suggested_display_precision = 2
 
     def __init__(
         self,
@@ -208,7 +213,6 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
     """Sensor for today's predispatch forecast average price."""
 
     _attr_icon = "mdi:weather-sunny"
-    _attr_native_unit_of_measurement = "¢/kWh"
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the today's forecast sensor."""
@@ -244,7 +248,6 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
     """Sensor for tomorrow's day-ahead forecast average price."""
 
     _attr_icon = "mdi:weather-partly-cloudy"
-    _attr_native_unit_of_measurement = "¢/kWh"
 
     def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
         """Initialize the tomorrow's forecast sensor."""

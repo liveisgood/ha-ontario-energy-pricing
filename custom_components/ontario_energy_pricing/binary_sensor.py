@@ -190,7 +190,10 @@ class OntarioCheapestHoursBinarySensor(
         self._window_config = window_config
         self._attr_unique_id = f"{DOMAIN}_cheapest_hours_{window_config['name']}"
         self._attr_translation_key = "cheapest_hours"
-        self._attr_translation_placeholders = {"name": window_config["name"]}
+        self._attr_translation_placeholders = {
+            "name": window_config["name"],
+            "hours": str(window_config.get("window_hours", 16)),
+        }
 
     @property
     def name(self) -> str:
@@ -301,6 +304,9 @@ class OntarioGridStressedSensor(
     - High shadow prices (>10 $/MWh average)
     - High demand anomaly (>20% above recent median)
     - High intertie spread (>15 $/MWh max spread)
+
+    ON signals a grid stress / sustained high-price alert, so this sensor
+    uses BinarySensorDeviceClass.PROBLEM.
     """
 
     _attr_has_entity_name = True
@@ -541,6 +547,9 @@ class OntarioOutageRiskBinarySensor(
     serving the user's zone trigger the sensor; intertie constraints
     (provincial import/export) are reported as informational attributes but
     do not alone trigger the zone-specific sensor.
+
+    Active zone outage constraints are a problem/alert for the zone, so
+    this sensor uses BinarySensorDeviceClass.PROBLEM.
     """
 
     _attr_has_entity_name = True
@@ -612,7 +621,11 @@ class OntarioOutageRiskBinarySensor(
 class OntarioCongestionPricingBinarySensor(
     CoordinatorEntity[OntarioEnergyPricingCoordinator], BinarySensorEntity
 ):
-    """Binary sensor: ON when congestion pricing is high (indicating transmission constraints)."""
+    """Binary sensor: ON when congestion pricing is high (transmission constraints).
+
+    High congestion/shadow pricing is a cost and constraint alert, so this
+    sensor uses BinarySensorDeviceClass.PROBLEM.
+    """
 
     _attr_has_entity_name = True
     _attr_device_class = BinarySensorDeviceClass.PROBLEM
