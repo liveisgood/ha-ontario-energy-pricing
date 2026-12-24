@@ -1,5 +1,5 @@
 # Test requirements for Ontario Energy Pricing integration
-# Install with: pip install -r requirements-test.txt
+# Install with: pip install -r tests/requirements-test.txt
 
 # Core testing framework
 pytest>=7.4.0

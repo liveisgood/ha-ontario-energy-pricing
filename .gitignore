@@ -28,9 +28,11 @@ htmlcov/
 .nox/
 .mypy_cache/
 .dmypy.json
+.ruff_cache/
 
 # Home Assistant
 venv/
+.venv/
 config/
 
 # IDE
@@ -39,16 +41,4 @@ config/
 *.swp
 *.swo
 *~
-
-# Planning (personal)
-.planning/
-.pi/
-.pi-lens/
-
-# Standalone test scripts (not part of HA integration)
-test_data_retrieval.py
-test_ieso_current.py
-test_ieso_refactor.py
-REFACTOR_SUMMARY.md
-TEST_SUITE_SUMMARY.md
-WRAPUP.mdanalyze_historical_pricing.py
+.DS_Store

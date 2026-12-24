@@ -11,7 +11,7 @@ rules:
     comment: Brand icon created in brand/icon.png, needs submission to home-assistant/brands repo
   common-modules:
     status: done
-    comment: Uses coordinator pattern with ieso_lmp and ieso_ga modules
+    comment: Coordinator pattern; each IESO feed client lives in its own ieso_*.py module
   config-flow-test-coverage:
     status: done
     comment: 100% test coverage for config flow
@@ -44,10 +44,10 @@ rules:
     comment: Entities use CoordinatorEntity pattern
   entity-unique-id:
     status: done
-    comment: All entities have unique_id based on translation_key
+    comment: Sensors use translation_key; cheapest_hours entities include the window name
   has-entity-name:
     status: done
-    comment: _attr_has_entity_name = True on base sensor class
+    comment: _attr_has_entity_name = True on base sensor and binary sensor classes
   runtime-data:
     status: done
     comment: Uses ConfigEntry.runtime_data with OntarioEnergyPricingConfigEntry type alias
@@ -146,8 +146,8 @@ rules:
     status: exempt
     comment: All sensors are primary
   entity-translations:
-    status: done
-    comment: All entities use translations in en.json
+    status: todo
+    comment: Sensor translations resolve; binary sensors still override name with literal English (kept for entity-ID compatibility), so a registry migration is needed first
   icon-translations:
     status: done
     comment: Uses _attr_icon on sensor classes
