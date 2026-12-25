@@ -19,7 +19,7 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 
 ## Requirements
 
-- Home Assistant 2024.1 or newer
+- Home Assistant 2026.1 or newer
 - Internet access to the public IESO report endpoints
 - One integration entry per Home Assistant instance (the integration is configured as a single entry)
 
@@ -132,7 +132,7 @@ There is no dedicated price-threshold binary sensor. Use `sensor.current_lmp` or
 
 ## Automation examples
 
-This example runs a pool pump while its cheapest-hours sensor is on. It uses the trigger and service syntax supported by Home Assistant 2024.1 and later.
+This example runs a pool pump while its cheapest-hours sensor is on. It uses current Home Assistant trigger and service syntax.
 
 ```yaml
 alias: Run pool pump in cheapest hours

@@ -2,7 +2,7 @@
 	"name": "Ontario Energy Pricing",
 	"description": "Track real-time Ontario electricity prices from IESO and schedule flexible loads like pool pumps, EV chargers, and HVAC around cheap hours.",
 	"content_in_root": false,
-	"homeassistant": "2024.1.0",
+	"homeassistant": "2026.1.0",
 	"render_readme": true,
 	"iot_class": "cloud_polling",
 	"country": ["CA"]
