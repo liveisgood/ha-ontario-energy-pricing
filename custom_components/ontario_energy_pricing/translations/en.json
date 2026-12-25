@@ -8,6 +8,22 @@
         "data": {
           "location": "Your Location (e.g., Oakville, ON)",
           "admin_fee": "Admin Fee (¢/kWh)"
+        },
+        "data_description": {
+          "location": "Municipality used to map this config entry to an IESO pricing zone.",
+          "admin_fee": "Your per-kWh fee (¢/kWh) added to LMP and Global Adjustment to calculate Total Rate; taxes and delivery charges are not included."
+        }
+      },
+      "setup_windows": {
+        "title": "Set Up Cheapest Hours Sensors",
+        "description": "{existing_windows}\n\nAdd a cheapest-hours sensor now, or skip this step and add one later from Configure.",
+        "data": {
+          "add_window": "Add cheapest hours window",
+          "remove_window": "Remove cheapest hours window"
+        },
+        "data_description": {
+          "add_window": "Check to add a new cheapest-hours binary sensor; you will enter its name and number of hours on the next step.",
+          "remove_window": "Select an existing cheapest-hours sensor to remove, or leave it as (none) to keep all windows."
         }
       },
       "reconfigure": {
@@ -16,6 +32,10 @@
         "data": {
           "location": "Your Location (e.g., Oakville, ON)",
           "admin_fee": "Admin Fee (¢/kWh)"
+        },
+        "data_description": {
+          "location": "Municipality used to map this config entry to an IESO pricing zone.",
+          "admin_fee": "Your per-kWh fee (¢/kWh) added to LMP and Global Adjustment to calculate Total Rate; taxes and delivery charges are not included."
         }
       }
     },
@@ -46,6 +66,20 @@
           "arbitrage_spread_threshold": "Arbitrage Spread Threshold ($/MWh)",
           "demand_anomaly_threshold_percent": "Demand Anomaly Threshold (%)",
           "demand_history_size": "Demand History Size (intervals)"
+        },
+        "data_description": {
+          "admin_fee": "Your per-kWh fee (¢/kWh) added to LMP and Global Adjustment to calculate Total Rate; taxes and delivery charges are not included.",
+          "location": "Municipality used to map this config entry to an IESO pricing zone.",
+          "add_window": "Check to add a new cheapest-hours binary sensor; you will enter its name and number of hours on the next step.",
+          "remove_window": "Select an existing cheapest-hours sensor to remove, or leave it as (none) to keep all windows.",
+          "outage_capacity_threshold": "Total transmission outage capacity impact (MW) above which Grid Stressed turns on. Default 500 MW (range 0-10000).",
+          "outage_count_threshold": "Number of active transmission outages above which Grid Stressed turns on. Default 5 (range 0-100).",
+          "shadow_price_average_threshold": "Average shadow price ($/MWh) above which Grid Stressed and Congestion Pricing turn on. Default 10 $/MWh (range 0-1000).",
+          "shadow_price_max_threshold": "Maximum shadow price ($/MWh) above which Congestion Pricing turns on. Default 20 $/MWh (range 0-1000).",
+          "binding_constraints_threshold": "Number of binding constraints above which Congestion Pricing turns on. Default 3 (range 0-100).",
+          "arbitrage_spread_threshold": "Maximum intertie LMP spread ($/MWh) above which Grid Stressed and Intertie Arbitrage Opportunity turn on. Default 15 $/MWh (range 0-500).",
+          "demand_anomaly_threshold_percent": "Percentage above the recent median total demand at which Demand Anomaly turns on. Default 20% (range 0-500%).",
+          "demand_history_size": "Number of previous 5-minute demand intervals used for the Demand Anomaly median. Default 27 (about 2 hours, range 5-288)."
         }
       },
       "add_window": {
@@ -54,6 +88,10 @@
         "data": {
           "name": "Sensor Name (e.g., Pool Pump)",
           "window_hours": "Number of Cheapest Hours (1-24)"
+        },
+        "data_description": {
+          "name": "Name for the cheapest-hours sensor; it is used in the entity ID and sensor name and must be unique and not empty.",
+          "window_hours": "How many of the cheapest forecast hours turn the sensor on, from 1 to 24. Default 3."
         }
       },
       "remove_window": {
@@ -61,6 +99,9 @@
         "description": "Are you sure you want to remove the '{name}' sensor?",
         "data": {
           "confirm_remove": "Confirm removal"
+        },
+        "data_description": {
+          "confirm_remove": "Check to remove the selected cheapest-hours sensor. Leaving it unchecked does not remove the window."
         }
       }
     },

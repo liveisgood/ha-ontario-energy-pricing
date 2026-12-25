@@ -59,6 +59,35 @@ EXPECTED_OPTIONS_INIT_FIELD_KEYS = {
     "remove_window",
 } | set(THRESHOLD_DEFAULTS)
 
+# Fields shown by each config flow step (see config_flow.py). Conditional
+# fields such as remove_window still need translations because the step
+# displays them once a window exists.
+EXPECTED_CONFIG_STEP_FIELD_KEYS = {
+    "user": {"location", "admin_fee"},
+    "reconfigure": {"admin_fee", "location"},
+    "setup_windows": {"add_window", "remove_window"},
+}
+
+EXPECTED_OPTIONS_STEP_FIELD_KEYS = {
+    "init": EXPECTED_OPTIONS_INIT_FIELD_KEYS,
+    "add_window": {"name", "window_hours"},
+    "remove_window": {"confirm_remove"},
+}
+
+FLOW_STEP_CASES = [
+    pytest.param(
+        flow,
+        step_id,
+        sorted(field_keys),
+        id=f"{flow}-{step_id}",
+    )
+    for flow, step_keys in (
+        ("config", EXPECTED_CONFIG_STEP_FIELD_KEYS),
+        ("options", EXPECTED_OPTIONS_STEP_FIELD_KEYS),
+    )
+    for step_id, field_keys in step_keys.items()
+]
+
 
 def _literal_str(node: ast.AST) -> str | None:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -98,6 +127,11 @@ def _extract_translation_keys(py_path: Path) -> set[str]:
 
 def _load_json(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _step_section(json_path: Path, flow: str, step_id: str) -> dict:
+    """Return the translation block for one config or options flow step."""
+    return _load_json(json_path).get(flow, {}).get("step", {}).get(step_id, {})
 
 
 SENSOR_KEYS = _extract_translation_keys(SENSOR_PY)
@@ -171,5 +205,58 @@ def test_options_init_labels_present(json_path: Path) -> None:
         )
 
 
+@pytest.mark.parametrize("json_path", [STRINGS_JSON, EN_JSON], ids=["strings", "en"])
+class TestFlowStepTranslations:
+    """Every field shown by a config or options step has a label and description."""
+
+    @pytest.mark.parametrize("flow,step_id,field_keys", FLOW_STEP_CASES)
+    def test_step_has_labels(
+        self, json_path: Path, flow: str, step_id: str, field_keys: list[str]
+    ) -> None:
+        data = _step_section(json_path, flow, step_id).get("data", {})
+        missing = sorted(k for k in field_keys if k not in data)
+        assert not missing, (
+            f"{json_path.name} missing {flow}.step.{step_id} labels: {missing}"
+        )
+        for key in field_keys:
+            label = data[key]
+            assert isinstance(label, str) and label.strip(), (
+                f"empty {flow}.step.{step_id} label for {key}"
+            )
+
+    @pytest.mark.parametrize("flow,step_id,field_keys", FLOW_STEP_CASES)
+    def test_step_has_data_description(
+        self, json_path: Path, flow: str, step_id: str, field_keys: list[str]
+    ) -> None:
+        descriptions = _step_section(json_path, flow, step_id).get(
+            "data_description", {}
+        )
+        missing = sorted(k for k in field_keys if k not in descriptions)
+        assert not missing, (
+            f"{json_path.name} missing {flow}.step.{step_id} data_description: "
+            f"{missing}"
+        )
+        for key in field_keys:
+            description = descriptions[key]
+            assert isinstance(description, str) and description.strip(), (
+                f"empty {flow}.step.{step_id} data_description for {key}"
+            )
+
+    @pytest.mark.parametrize("flow,step_id,field_keys", FLOW_STEP_CASES)
+    def test_step_has_title_and_description(
+        self, json_path: Path, flow: str, step_id: str, field_keys: list[str]
+    ) -> None:
+        step = _step_section(json_path, flow, step_id)
+        for field in ("title", "description"):
+            value = step.get(field)
+            assert isinstance(value, str) and value.strip(), (
+                f"{json_path.name} missing {flow}.step.{step_id}.{field}"
+            )
+
+
 def test_strings_and_en_files_match() -> None:
     assert _load_json(STRINGS_JSON) == _load_json(EN_JSON)
+
+
+def test_strings_and_en_files_are_byte_identical() -> None:
+    assert STRINGS_JSON.read_bytes() == EN_JSON.read_bytes()

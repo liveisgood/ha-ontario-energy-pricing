@@ -19,8 +19,8 @@ rules:
     status: done
     comment: Full config flow with options flow, reconfigure step, and unique ID
   data-description:
-    status: todo
-    comment: Configuration fields have labels but no data_description entries in strings.json
+    status: done
+    comment: Config and options flow fields have non-empty data_description entries in both strings.json and translations/en.json, enforced by tests/test_translations.py
   data_entry:
     status: done
     comment: Uses ConfigEntry.data for location and admin_fee
