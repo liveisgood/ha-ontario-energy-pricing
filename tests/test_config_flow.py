@@ -9,6 +9,10 @@ The config flow collects:
   - CONF_ADMIN_FEE  (float ¢/kWh)
   - CONF_LOCATION   (one of LOCATION_OPTIONS, lowercase city keys)
   - CONF_CHEAPEST_WINDOWS (list of {name, window_hours}, optional)
+
+The options-flow tests drive the real options flow and assert that threshold
+settings persist, reject out-of-range input, and survive cheapest-hours
+window add/remove steps.
 """
 
 from __future__ import annotations
@@ -16,17 +20,40 @@ from __future__ import annotations
 from typing import Any, cast
 
 import pytest
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.data_entry_flow import FlowResultType, InvalidData
 
 from custom_components.ontario_energy_pricing.const import (
     CONF_ADMIN_FEE,
+    CONF_ARBITRAGE_SPREAD_THRESHOLD,
+    CONF_BINDING_CONSTRAINTS_THRESHOLD,
     CONF_CHEAPEST_WINDOWS,
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
+    CONF_DEMAND_HISTORY_SIZE,
     CONF_LOCATION,
+    CONF_OUTAGE_CAPACITY_THRESHOLD,
+    CONF_OUTAGE_COUNT_THRESHOLD,
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
+    CONF_SHADOW_PRICE_MAX_THRESHOLD,
+    CONF_WINDOW_HOURS,
     DOMAIN,
+    THRESHOLD_DEFAULTS,
 )
 
 LOCATION = "oakville"  # a key in LOCATION_TO_ZONE / LOCATION_OPTIONS
+
+# Distinct custom values that are inside THRESHOLD_BOUNDS for every threshold.
+CUSTOM_THRESHOLDS: dict[str, float | int] = {
+    CONF_OUTAGE_CAPACITY_THRESHOLD: 725.5,
+    CONF_OUTAGE_COUNT_THRESHOLD: 11,
+    CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: 18.5,
+    CONF_SHADOW_PRICE_MAX_THRESHOLD: 42.0,
+    CONF_BINDING_CONSTRAINTS_THRESHOLD: 6,
+    CONF_ARBITRAGE_SPREAD_THRESHOLD: 22.5,
+    CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: 33.0,
+    CONF_DEMAND_HISTORY_SIZE: 48,
+}
 
 
 type FlowResultDict = dict[str, Any]
@@ -70,6 +97,73 @@ async def _finish_setup_windows(
         await hass.config_entries.flow.async_configure(result["flow_id"], {}),
     )
     return result
+
+
+async def _create_entry(hass: HomeAssistant) -> ConfigEntry:
+    """Create a config entry through the real user flow and return it."""
+    result = await _start_user_flow(hass)
+    result = await _complete_user_step(
+        hass, result, {CONF_ADMIN_FEE: 1.45, CONF_LOCATION: LOCATION}
+    )
+    result = await _finish_setup_windows(hass, result)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    return cast(ConfigEntry, result["result"])
+
+
+async def _open_options_flow(hass: HomeAssistant, entry: ConfigEntry) -> FlowResultDict:
+    """Open the options flow and return the init form result."""
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_init(entry.entry_id),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "init"
+    return result
+
+
+async def _save_custom_thresholds_and_add_window(
+    hass: HomeAssistant, entry: ConfigEntry
+) -> FlowResultDict:
+    """Save CUSTOM_THRESHOLDS and add an 'Evening' window via the options flow."""
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": True,
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "add_window"
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {"name": "Evening", CONF_WINDOW_HOURS: 4},
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "init"
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                "remove_window": "",
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    return options
 
 
 @pytest.mark.asyncio
@@ -173,3 +267,259 @@ async def test_options_flow_update_admin_fee(hass: HomeAssistant) -> None:
     assert options["type"] is FlowResultType.CREATE_ENTRY
     assert options["data"][CONF_ADMIN_FEE] == 2.50
     assert options["data"][CONF_LOCATION] == LOCATION
+
+
+@pytest.mark.asyncio
+async def test_options_flow_saves_all_custom_thresholds(hass: HomeAssistant) -> None:
+    """Saving all eight custom threshold values persists them in entry options."""
+    assert set(CUSTOM_THRESHOLDS) == set(THRESHOLD_DEFAULTS)
+    entry = await _create_entry(hass)
+
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert options["data"][key] == expected
+        assert type(options["data"][key]) is type(expected)
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert stored.options[key] == expected
+        assert type(stored.options[key]) is type(expected)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "invalid_value"),
+    [
+        (CONF_OUTAGE_CAPACITY_THRESHOLD, -1.0),
+        (CONF_DEMAND_HISTORY_SIZE, 4),
+        (CONF_DEMAND_HISTORY_SIZE, 289),
+    ],
+)
+async def test_options_flow_rejects_out_of_range_thresholds(
+    hass: HomeAssistant, key: str, invalid_value: float | int
+) -> None:
+    """Out-of-range thresholds are rejected and never persisted."""
+    entry = await _create_entry(hass)
+    options = await _open_options_flow(hass, entry)
+
+    with pytest.raises(InvalidData):
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                **CUSTOM_THRESHOLDS,
+                key: invalid_value,
+            },
+        )
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options == {}
+
+    # The flow is still usable: a corrected submission saves valid values.
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    assert options["data"][key] == CUSTOM_THRESHOLDS[key]
+
+
+@pytest.mark.asyncio
+async def test_options_flow_add_window_preserves_custom_thresholds(
+    hass: HomeAssistant,
+) -> None:
+    """Adding a cheapest-hours window keeps previously saved custom thresholds."""
+    entry = await _create_entry(hass)
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+
+    # Reopen the options flow and add a window without resubmitting thresholds.
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": True,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "add_window"
+
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {"name": "Evening", CONF_WINDOW_HOURS: 4},
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "init"
+    # The init form still offers the saved custom thresholds as defaults.
+    defaults = options["data_schema"]({})
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert defaults[key] == expected
+
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                "remove_window": "",
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    expected_windows = [{"name": "Evening", CONF_WINDOW_HOURS: 4}]
+    assert options["data"][CONF_CHEAPEST_WINDOWS] == expected_windows
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert options["data"][key] == expected
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options[CONF_CHEAPEST_WINDOWS] == expected_windows
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert stored.options[key] == expected
+
+
+@pytest.mark.asyncio
+async def test_options_flow_remove_window_preserves_custom_thresholds(
+    hass: HomeAssistant,
+) -> None:
+    """Removing a cheapest-hours window keeps previously saved custom thresholds."""
+    entry = await _create_entry(hass)
+    options = await _save_custom_thresholds_and_add_window(hass, entry)
+    assert options["data"][CONF_CHEAPEST_WINDOWS] == [
+        {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    ]
+
+    # Reopen the options flow and remove the window without resubmitting thresholds.
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                "remove_window": "Evening",
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "remove_window"
+
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"], {"confirm_remove": True}
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "init"
+    # The init form still offers the saved custom thresholds as defaults.
+    defaults = options["data_schema"]({})
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert defaults[key] == expected
+
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    assert options["data"][CONF_CHEAPEST_WINDOWS] == []
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert options["data"][key] == expected
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options[CONF_CHEAPEST_WINDOWS] == []
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert stored.options[key] == expected
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "boundary_value"),
+    [
+        (CONF_OUTAGE_CAPACITY_THRESHOLD, 0.0),
+        (CONF_OUTAGE_CAPACITY_THRESHOLD, 10000.0),
+        (CONF_DEMAND_HISTORY_SIZE, 5),
+        (CONF_DEMAND_HISTORY_SIZE, 288),
+    ],
+)
+async def test_options_flow_accepts_threshold_bounds(
+    hass: HomeAssistant, key: str, boundary_value: float | int
+) -> None:
+    """Threshold bounds are inclusive for outage capacity and demand history."""
+    entry = await _create_entry(hass)
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 1.45,
+                CONF_LOCATION: LOCATION,
+                "add_window": False,
+                **CUSTOM_THRESHOLDS,
+                key: boundary_value,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    assert options["data"][key] == boundary_value
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options[key] == boundary_value
