@@ -13,6 +13,10 @@ Both are merged and deduplicated. Only limits that are **active now**
 (start <= now <= end) and **outage-induced** (Comments contain "O/S",
 excluding "Internal System Conditions") are retained.
 
+Both feeds are required for a complete snapshot. A fetch or parse failure is
+raised instead of being treated as "no active limits", so the coordinator can
+keep the previous snapshot rather than turn the outage-risk sensor off.
+
 Internal interfaces are mapped to the IESO zone(s) they affect so the
 Outage Risk binary sensor can report zone-specific risk. Intertie limits
 (provincial import/export) are kept as informational attributes but do
@@ -29,7 +33,7 @@ from typing import Final
 import aiohttp
 
 from .exceptions import IESOPredispatchError
-from .ieso_http import TRANSIENT_ERRORS, fetch_text
+from .ieso_http import fetch_text
 
 IESO_TX_LIMITS_URLS: Final = (
     "https://reports-public.ieso.ca/public/TxLimitsOutage0to2Days/"
@@ -129,24 +133,18 @@ class IESOTxLimitsClient:
         self._timeout = aiohttp.ClientTimeout(total=timeout)
 
     async def fetch(self) -> IESOTxLimitsData:
-        """Fetch and parse both TxLimitsOutage feeds, merge and deduplicate."""
+        """Fetch and parse both TxLimitsOutage feeds, merge and deduplicate.
+
+        Both feeds are required: a fetch or parse failure is propagated so the
+        coordinator can keep its previous snapshot instead of seeing an empty one.
+        """
         now = datetime.now()
         seen: set[tuple] = set()
         limits: list[IESOTxLimit] = []
 
         for url in IESO_TX_LIMITS_URLS:
-            try:
-                content = await fetch_text(
-                    self._session, url, timeout=self._timeout
-                )
-            except TRANSIENT_ERRORS:
-                # Best-effort: one feed failing shouldn't block the other.
-                continue
-
-            try:
-                feed_limits = self._parse_xml(content, now)
-            except IESOPredispatchError:
-                continue
+            content = await fetch_text(self._session, url, timeout=self._timeout)
+            feed_limits = self._parse_xml(content, now)
 
             for limit in feed_limits:
                 key = (limit.interface_name, limit.operating_limit_mw,

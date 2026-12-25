@@ -181,7 +181,7 @@ All data comes from public IESO report files. There is no reserve feed. Fuel mix
 | Intertie LMP | Intertie LMP, intertie arbitrage, and grid stress | Polled with the coordinator |
 | Zonal demand | Total Demand, Zonal Demand, and demand anomaly | Polled with the coordinator |
 
-The coordinator schedules the polling and keeps the entities on one shared update. If a feed is slow or temporarily broken, the affected sensor can be unavailable or unknown while other sensors keep working.
+The coordinator schedules the polling and keeps the entities on one shared update. Transient feed failures are retried. If a supplementary feed still fails, its dependent sensors keep the last known value instead of flapping. If the required LMP or Global Adjustment feed fails after a successful refresh, the coordinator keeps the previous data for up to three refreshes before the entities become unavailable.
 
 ## Service
 

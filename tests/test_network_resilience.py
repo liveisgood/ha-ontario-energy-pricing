@@ -19,9 +19,11 @@ from custom_components.ontario_energy_pricing.exceptions import (
 from custom_components.ontario_energy_pricing.ieso_lmp import IESOLMPClient
 from custom_components.ontario_energy_pricing.ieso_predispatch import (
     IESOPredispatchClient,
+)
+from custom_components.ontario_energy_pricing.ieso_predispatch import (
     IESOPredispatchError as PredispatchModuleError,
 )
-
+from custom_components.ontario_energy_pricing.ieso_tx_limits import IESOTxLimitsClient
 
 SAMPLE_LMP_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <Document xmlns="http://www.ieso.ca/schema">
@@ -183,6 +185,36 @@ class TestTransientRetry:
         assert sleep.await_count == 0
 
 
+class TestTxLimitsFeedFailures:
+    """Failures in either TxLimits feed must not become an empty limit set."""
+
+    @pytest.mark.asyncio
+    async def test_fetch_raises_after_retries_when_a_feed_fails(
+        self, monkeypatch
+    ) -> None:
+        """Exhaust retries, then let the network error propagate."""
+        sleep = _patch_sleep(monkeypatch)
+        session = FakeSession([ConnectionResetError("connection reset by peer")] * 6)
+        client = IESOTxLimitsClient(session=session)  # type: ignore[arg-type]
+
+        with pytest.raises(ConnectionResetError):
+            await client.fetch()
+
+        assert session.calls == 3
+        assert sleep.await_count == 2
+
+    @pytest.mark.asyncio
+    async def test_fetch_raises_when_a_feed_is_malformed(self) -> None:
+        """A malformed feed is not silently treated as zero active limits."""
+        session = FakeSession([FakeResponse("not XML"), FakeResponse("not XML")])
+        client = IESOTxLimitsClient(session=session)  # type: ignore[arg-type]
+
+        with pytest.raises(IESOPredispatchError):
+            await client.fetch()
+
+        assert session.calls == 1
+
+
 class TestExceptionUnification:
     """IESOPredispatchError is one shared class from exceptions.py."""
 
@@ -246,6 +278,25 @@ class TestErrorDescriptions:
         messages = [record.getMessage() for record in caplog.records]
         assert any("Unexpected error fetching IESO test feed: RuntimeError" == m for m in messages)
         assert any("Failed to fetch IESO other feed: IESOPredispatchError" == m for m in messages)
+
+
+class TestUnwrapRetention:
+    """Optional feed failures keep the previous value."""
+
+    def test_unwrap_retains_previous_value_on_failure(self, caplog) -> None:
+        """A failed supplementary feed keeps the last known value."""
+        previous = object()
+        with caplog.at_level(logging.WARNING):
+            result = _unwrap(
+                ConnectionResetError("connection reset by peer"),
+                "test feed",
+                previous=previous,
+            )
+        assert result is previous
+        assert any(
+            "keeping last known data" in record.getMessage()
+            for record in caplog.records
+        )
 
 
 class TestTransientClassification:

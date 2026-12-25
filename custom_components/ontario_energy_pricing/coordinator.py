@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Final
 
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -36,42 +36,56 @@ from .ieso_tx_limits import IESOTxLimitsClient, IESOTxLimitsData
 from .ieso_tx_outages import IESOTxOutagesClient, IESOTxOutagesData
 from .models import FuelMixData
 
+# Consecutive failed refreshes of the required LMP/GA feeds that are tolerated
+# before entities are marked unavailable. At the 4.5-minute update interval
+# this is roughly 13.5 minutes of transient network trouble.
+REQUIRED_FEED_GRACE_UPDATES: Final = 3
+
 
 async def _async_none() -> None:
     """Return None asynchronously; placeholder for disabled optional clients."""
     return None
 
 
-def _unwrap(result: object, label: str) -> Any:
-    """Unwrap a best-effort fetch result, logging failures and returning None.
+def _unwrap(result: object, label: str, previous: Any = None) -> Any:
+    """Unwrap a best-effort fetch result, keeping the last known value on failure.
 
     ``asyncio.gather(..., return_exceptions=True)`` may return a ``BaseException``
-    for a failed coroutine; we surface the failure as a warning and degrade to
-    ``None`` so the integration keeps working without that supplementary feed.
+    for a failed coroutine; we surface the failure as a warning and return
+    ``previous`` when available so dependent sensors do not flap. Without a
+    previous value the result degrades to ``None``.
     """
     if isinstance(result, BaseException):
         if isinstance(result, IESOPredispatchError):
-            LOGGER.warning(
-                "Failed to fetch IESO %s: %s", label, describe_error(result)
-            )
+            log_message = "Failed to fetch IESO %s: %s"
         else:
+            log_message = "Unexpected error fetching IESO %s: %s"
+        if previous is not None:
             LOGGER.warning(
-                "Unexpected error fetching IESO %s: %s",
+                log_message + "; keeping last known data",
                 label,
                 describe_error(result),
             )
+            return previous
+        LOGGER.warning(log_message, label, describe_error(result))
         return None
     return result
 
 
-def _to_fuel_mix(result: object) -> FuelMixData | None:
+def _to_fuel_mix(
+    result: object, previous: FuelMixData | None = None
+) -> FuelMixData | None:
     """Convert IESO generator output data into a FuelMixData model.
 
     The binary sensor reads ``fuel_mix.gas_mw``, ``total_mw``,
     ``renewable_percentage`` and ``carbon_intensity_gco2_per_kwh``. We map the
     latest available hour from the IESO GenOutputbyFuelHourly feed into the
-    frozen :class:`FuelMixData` model used downstream.
+    frozen :class:`FuelMixData` model used downstream. On a fetch failure the
+    last known ``previous`` fuel mix is returned so a transient error does not
+    flap the sensor.
     """
+    if isinstance(result, BaseException):
+        return _unwrap(result, "generator output (fuel mix)", previous)
     data = _unwrap(result, "generator output (fuel mix)")
     if data is None or not isinstance(data, IESOGenOutputData):
         return None
@@ -149,6 +163,9 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         # Rolling recent LMP history (¢/kWh) for grid-stress price-trend
         # detection; ~2 hours at the 4.5-minute update interval.
         self.recent_prices: deque[float] = deque(maxlen=27)
+        # Consecutive refreshes where a required feed failed but the previous
+        # snapshot is being served (capped by REQUIRED_FEED_GRACE_UPDATES).
+        self._required_failures = 0
         self._lmp_client: IESOLMPClient | None = None
         self._ga_client: IESOGlobalAdjustmentClient | None = None
         self._predisp_client: IESOPredispatchClient | None = None
@@ -211,6 +228,29 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         )
         lmp_result, ga_result = required_results
 
+        previous = self.data
+        required_failed = isinstance(lmp_result, BaseException) or isinstance(
+            ga_result, BaseException
+        )
+        if required_failed:
+            self._required_failures += 1
+            if (
+                previous is not None
+                and self._required_failures <= REQUIRED_FEED_GRACE_UPDATES
+            ):
+                failures: list[str] = []
+                if isinstance(lmp_result, BaseException):
+                    failures.append(f"LMP: {describe_error(lmp_result)}")
+                if isinstance(ga_result, BaseException):
+                    failures.append(f"GA: {describe_error(ga_result)}")
+                LOGGER.warning(
+                    "IESO required feed failure %d/%d; keeping last known data (%s)",
+                    self._required_failures,
+                    REQUIRED_FEED_GRACE_UPDATES,
+                    "; ".join(failures),
+                )
+                return previous
+
         # Check if LMP or GA failed
         if isinstance(lmp_result, BaseException):
             if isinstance(lmp_result, (IESOXMLParseError, IESOLMPError)):
@@ -233,6 +273,9 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
                     f"{describe_error(ga_result)}"
                 ) from ga_result
 
+        # Both required feeds succeeded; clear the stale-data grace counter.
+        self._required_failures = 0
+
         lmp_data = lmp_result
         ga_data = ga_result
 
@@ -247,41 +290,22 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         )
         forecast_today_result, forecast_tomorrow_result = forecast_results
 
-        forecast_today: IESOForecastData | None = None
-        forecast_tomorrow: IESOForecastData | None = None
-
-        if not isinstance(forecast_today_result, BaseException):
-            forecast_today = forecast_today_result
-        else:
-            if isinstance(forecast_today_result, IESOPredispatchError):
-                LOGGER.warning(
-                    "Failed to fetch IESO predispatch forecast: %s",
-                    describe_error(forecast_today_result),
-                )
-            else:
-                LOGGER.warning(
-                    "Unexpected error fetching IESO predispatch forecast: %s",
-                    describe_error(forecast_today_result),
-                )
-
-        if not isinstance(forecast_tomorrow_result, BaseException):
-            forecast_tomorrow = forecast_tomorrow_result
-        else:
-            if isinstance(forecast_tomorrow_result, IESOPredispatchError):
-                LOGGER.warning(
-                    "Failed to fetch IESO day-ahead forecast: %s",
-                    describe_error(forecast_tomorrow_result),
-                )
-            else:
-                LOGGER.warning(
-                    "Unexpected error fetching IESO day-ahead forecast: %s",
-                    describe_error(forecast_tomorrow_result),
-                )
+        forecast_today = _unwrap(
+            forecast_today_result,
+            "predispatch forecast",
+            previous.forecast_today if previous is not None else None,
+        )
+        forecast_tomorrow = _unwrap(
+            forecast_tomorrow_result,
+            "day-ahead forecast",
+            previous.forecast_tomorrow if previous is not None else None,
+        )
 
         # Fetch supplementary data (fuel mix, outages, shadow prices, intertie
         # LMP, zonal demand) in parallel. These are best-effort: any failure is
-        # logged and the corresponding attribute stays None so binary sensors
-        # degrade gracefully instead of crashing the whole update.
+        # logged and the attribute keeps its last known value (or None before
+        # any successful fetch) so binary sensors degrade gracefully instead of
+        # crashing the whole update.
         supp_results = await asyncio.gather(
             self._gen_output_client.fetch()
             if self._gen_output_client
@@ -312,12 +336,35 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             demand_zonal_result,
         ) = supp_results
 
-        fuel_mix = _to_fuel_mix(gen_output_result)
-        tx_outages = _unwrap(tx_outages_result, "transmission outages")
-        tx_limits = _unwrap(tx_limits_result, "transmission limits")
-        shadow_prices = _unwrap(shadow_prices_result, "shadow prices")
-        intertie_lmp = _unwrap(intertie_lmp_result, "intertie LMP")
-        demand_zonal = _unwrap(demand_zonal_result, "zonal demand")
+        fuel_mix = _to_fuel_mix(
+            gen_output_result,
+            previous.fuel_mix if previous is not None else None,
+        )
+        tx_outages = _unwrap(
+            tx_outages_result,
+            "transmission outages",
+            previous.tx_outages if previous is not None else None,
+        )
+        tx_limits = _unwrap(
+            tx_limits_result,
+            "transmission limits",
+            previous.tx_limits if previous is not None else None,
+        )
+        shadow_prices = _unwrap(
+            shadow_prices_result,
+            "shadow prices",
+            previous.shadow_prices if previous is not None else None,
+        )
+        intertie_lmp = _unwrap(
+            intertie_lmp_result,
+            "intertie LMP",
+            previous.intertie_lmp if previous is not None else None,
+        )
+        demand_zonal = _unwrap(
+            demand_zonal_result,
+            "zonal demand",
+            previous.demand_zonal if previous is not None else None,
+        )
 
         try:
             return OntarioEnergyPricingData(

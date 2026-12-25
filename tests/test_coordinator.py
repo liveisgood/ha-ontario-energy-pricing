@@ -2,13 +2,14 @@
 
 Tests the REAL coordinator API: ``OntarioEnergyPricingCoordinator(hass,
 entry, admin_fee, location=None)`` and ``_async_update_data``. The coordinator
-fetches LMP + GA (required) and predispatch forecasts + 5 supplementary feeds
-(best-effort); supplementary failures must degrade to ``None`` rather than
-fail the update.
+fetches LMP + GA (required) and predispatch forecasts + 6 supplementary feeds
+(best-effort); supplementary failures must degrade to last known data or
+``None`` rather than fail the update.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -21,8 +22,10 @@ from custom_components.ontario_energy_pricing.coordinator import (
 )
 from custom_components.ontario_energy_pricing.exceptions import (
     IESOLMPError,
+    IESOPredispatchError,
     IESOXMLParseError,
 )
+from custom_components.ontario_energy_pricing.ieso_tx_limits import IESOTxLimitsData
 
 
 def _mock_entry() -> MagicMock:
@@ -85,6 +88,7 @@ def _make_coordinator(
     for attr in (
         "_gen_output_client",
         "_tx_outages_client",
+        "_tx_limits_client",
         "_shadow_prices_client",
         "_intertie_lmp_client",
         "_demand_zonal_client",
@@ -113,6 +117,7 @@ async def test_coordinator_update_success(mock_hass, sample_coordinator_data) ->
     # Supplementary feeds degrade to None when their client returns None.
     assert result.fuel_mix is None
     assert result.tx_outages is None
+    assert result.tx_limits is None
 
 
 @pytest.mark.asyncio
@@ -192,6 +197,161 @@ async def test_coordinator_rolling_price_history(
     await coord._async_update_data()
     assert len(coord.recent_prices) == before + 1
     assert coord.recent_prices[-1] == sample_coordinator_data.current_lmp_kwh
+
+
+@pytest.mark.asyncio
+async def test_coordinator_keeps_previous_tx_limits_on_failure(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A failed transmission-limits feed keeps the last good snapshot."""
+    previous = replace(sample_coordinator_data, tx_limits=IESOTxLimitsData())
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord.data = previous
+    coord._tx_limits_client = MagicMock(
+        fetch=AsyncMock(side_effect=ConnectionResetError("connection reset by peer"))
+    )
+
+    result = await coord._async_update_data()
+
+    assert result.tx_limits is previous.tx_limits
+
+
+@pytest.mark.asyncio
+async def test_coordinator_clears_tx_limits_when_feed_succeeds_empty(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A successful empty feed clears stale limits instead of preserving them."""
+    previous = replace(sample_coordinator_data, tx_limits=IESOTxLimitsData())
+    empty = IESOTxLimitsData()
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord.data = previous
+    coord._tx_limits_client = MagicMock(fetch=AsyncMock(return_value=empty))
+
+    result = await coord._async_update_data()
+
+    assert result.tx_limits is empty
+
+
+@pytest.mark.asyncio
+async def test_coordinator_keeps_previous_forecast_on_failure(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A failed forecast fetch keeps the last known forecast."""
+    previous_forecast = MagicMock()
+    predispatch = MagicMock(
+        async_get_predispatch=AsyncMock(
+            side_effect=IESOPredispatchError("forecast down")
+        ),
+        async_get_day_ahead=AsyncMock(return_value=None),
+    )
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+        predispatch,
+    )
+    coord.data = replace(sample_coordinator_data, forecast_today=previous_forecast)
+
+    result = await coord._async_update_data()
+
+    assert result.forecast_today is previous_forecast
+
+
+@pytest.mark.asyncio
+async def test_coordinator_keeps_previous_fuel_mix_on_failure(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A failed generator-output fetch keeps the last fuel mix."""
+    previous_mix = MagicMock()
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord.data = replace(sample_coordinator_data, fuel_mix=previous_mix)
+    coord._gen_output_client = MagicMock(
+        fetch=AsyncMock(side_effect=ConnectionResetError("connection reset by peer"))
+    )
+
+    result = await coord._async_update_data()
+
+    assert result.fuel_mix is previous_mix
+
+
+@pytest.mark.asyncio
+async def test_coordinator_required_failure_keeps_previous_data_for_three_refreshes(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """LMP failures keep prior data for three refreshes, then raise."""
+    lmp = MagicMock()
+    lmp.async_get_current_lmp = AsyncMock(
+        side_effect=IESOLMPError("Failed to fetch IESO LMP: ConnectionResetError")
+    )
+    coord = _make_coordinator(mock_hass, lmp, _mock_ga(0.06, "2026-04"))
+    coord.data = sample_coordinator_data
+
+    for _ in range(3):
+        assert await coord._async_update_data() is sample_coordinator_data
+
+    with pytest.raises(UpdateFailed):
+        await coord._async_update_data()
+
+
+@pytest.mark.asyncio
+async def test_coordinator_ga_failure_keeps_previous_data_within_grace(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A required GA failure also retains the last good data."""
+    ga = MagicMock()
+    ga.async_get_current_rate = AsyncMock(side_effect=IESOXMLParseError("Invalid GA"))
+    coord = _make_coordinator(mock_hass, _mock_lmp(sample_coordinator_data), ga)
+    coord.data = sample_coordinator_data
+
+    result = await coord._async_update_data()
+
+    assert result is sample_coordinator_data
+    assert len(coord.recent_prices) == 0
+
+
+@pytest.mark.asyncio
+async def test_coordinator_required_failure_counter_resets_after_success(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A successful refresh resets the required-feed failure count."""
+    lmp_failure = MagicMock()
+    lmp_failure.async_get_current_lmp = AsyncMock(
+        side_effect=IESOLMPError("Failed to fetch IESO LMP: ConnectionResetError")
+    )
+    coord = _make_coordinator(mock_hass, lmp_failure, _mock_ga(0.06, "2026-04"))
+    coord.data = sample_coordinator_data
+    assert await coord._async_update_data() is sample_coordinator_data
+
+    coord._lmp_client = _mock_lmp(sample_coordinator_data)
+    fresh = await coord._async_update_data()
+    coord.data = fresh
+    coord._lmp_client = lmp_failure
+
+    assert await coord._async_update_data() is fresh
 
 
 def _basic_data(
