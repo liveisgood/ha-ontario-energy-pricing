@@ -22,3 +22,6 @@ aiohttp>=3.9.0
 
 # Utility
 freezegun>=1.2.0
+
+# Linting (pinned so CI uses a known ruleset)
+ruff==0.17.8

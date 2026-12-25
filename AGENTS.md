@@ -25,10 +25,12 @@ The full test environment needs the packages in `tests/requirements-test.txt`:
 
 ```bash
 pip install -r tests/requirements-test.txt
+ruff check .
+ruff format --check .
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 ```
 
-Expected baseline on the current code in the full test environment: 409 passed, 0 failed, 0 errors. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite runs in `.github/workflows/tests.yml` on Python 3.12.
+Expected baseline on the current code in the full test environment: 409 passed, 0 failed, 0 errors. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite and Ruff checks run in `.github/workflows/tests.yml` on Python 3.12. Ruff is pinned in `tests/requirements-test.txt` so CI uses a known ruleset.
 
 The old minimal Home Assistant stub outside the repository is no longer sufficient to collect or run the full suite: `tests/test_config_flow.py` imports real-HA `InvalidData` and needs the `hass` fixture, and the sensor metadata tests use `native_unit_of_measurement`. Do not add fake fixtures to make flow tests pass. Report the exact command and result; do not claim a passing suite when errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
 

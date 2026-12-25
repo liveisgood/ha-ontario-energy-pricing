@@ -247,10 +247,12 @@ The integration lives in `custom_components/ontario_energy_pricing/`:
 - `strings.json` and `translations/en.json` hold the user-facing text
 - `tests/` contains the test suite
 
-Run the tests in a Home Assistant test environment with the test requirements installed:
+Run the tests and lint checks in a Home Assistant test environment with the test requirements installed:
 
 ```bash
 pip install -r tests/requirements-test.txt
+ruff check .
+ruff format --check .
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 ```
 
