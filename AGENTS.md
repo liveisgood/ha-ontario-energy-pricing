@@ -28,15 +28,9 @@ pip install -r tests/requirements-test.txt
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 ```
 
-The current DeepSeek Harness scratch baseline uses a minimal Home Assistant stub outside the repository:
+Expected baseline on the current code in the full test environment: 399 passed, 0 failed, 0 errors. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite runs in `.github/workflows/tests.yml` on Python 3.12.
 
-```bash
-PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/tmp/ha-stub /tmp/oep-venv/bin/python -m pytest tests/ -q -p no:cacheprovider
-```
-
-Expected baseline on the current code: 346 passed, 6 errors, 0 failed. The six errors are setup errors in `tests/test_config_flow.py` because the stub has neither Home Assistant's `hass` fixture nor `enable_custom_integrations`. Do not add fake fixtures to make those pass. Verify config-flow behaviour only in a real Home Assistant test environment with the full requirements.
-
-If the scratch stub or virtual environment is missing, install the full requirements and use that instead. Report the exact command and result; do not claim a passing suite when setup errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
+The old minimal Home Assistant stub outside the repository is no longer sufficient to collect or run the full suite: `tests/test_config_flow.py` imports real-HA `InvalidData` and needs the `hass` fixture, and the sensor metadata tests use `native_unit_of_measurement`. Do not add fake fixtures to make flow tests pass. Report the exact command and result; do not claim a passing suite when errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
 
 ## Code conventions
 
