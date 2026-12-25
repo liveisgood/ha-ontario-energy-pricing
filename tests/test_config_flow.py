@@ -310,7 +310,7 @@ async def test_options_flow_saves_all_custom_thresholds(hass: HomeAssistant) -> 
     ],
 )
 async def test_options_flow_rejects_out_of_range_thresholds(
-    hass: HomeAssistant, key: str, invalid_value: float | int
+    hass: HomeAssistant, key: str, invalid_value: float
 ) -> None:
     """Out-of-range thresholds are rejected and never persisted."""
     entry = await _create_entry(hass)
@@ -500,7 +500,7 @@ async def test_options_flow_remove_window_preserves_custom_thresholds(
     ],
 )
 async def test_options_flow_accepts_threshold_bounds(
-    hass: HomeAssistant, key: str, boundary_value: float | int
+    hass: HomeAssistant, key: str, boundary_value: float
 ) -> None:
     """Threshold bounds are inclusive for outage capacity and demand history."""
     entry = await _create_entry(hass)

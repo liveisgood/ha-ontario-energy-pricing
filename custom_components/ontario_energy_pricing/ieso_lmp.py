@@ -18,7 +18,6 @@ from .const import (
 from .exceptions import IESOLMPError
 from .ieso_http import describe_error, fetch_text
 
-
 # Correct zonal feed with per-zone prices
 IESO_ZONAL_LMP_URL: Final = (
     "https://reports-public.ieso.ca/public/RealtimeZonalEnergyPrices/"

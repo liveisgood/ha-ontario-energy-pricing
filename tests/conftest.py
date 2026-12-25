@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -66,7 +66,7 @@ def sample_ieso_lmp_data() -> dict[str, Any]:
     return {
         "delivery_date": "2026-04-12",
         "delivery_hour": 14,
-        "created_at": datetime(2026, 4, 12, 13, 22, 48, tzinfo=timezone.utc),
+        "created_at": datetime(2026, 4, 12, 13, 22, 48, tzinfo=UTC),
         "hour_average_mwh": 53.88,
         "hour_average_kwh": 5.388,
         "current_lmp_kwh": 5.241,  # Latest interval
@@ -160,7 +160,7 @@ def sample_global_adjustment() -> GlobalAdjustment:
     return GlobalAdjustment(
         rate=0.06,  # $/kWh
         trade_month="2026-04",
-        last_updated=datetime(2026, 4, 1, 0, 0, tzinfo=timezone.utc),
+        last_updated=datetime(2026, 4, 1, 0, 0, tzinfo=UTC),
     )
 
 

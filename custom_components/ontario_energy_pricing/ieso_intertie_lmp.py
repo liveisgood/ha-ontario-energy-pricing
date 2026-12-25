@@ -16,7 +16,6 @@ from .const import IESO_LMP_NAMESPACE
 from .exceptions import IESOPredispatchError
 from .ieso_http import describe_error, fetch_text
 
-
 IESO_INTERTIE_LMP_URL: Final = (
     "https://reports-public.ieso.ca/public/RealTimeIntertieLMP/"
     "PUB_RealTimeIntertieLMP.xml"
@@ -145,13 +144,21 @@ class IESOIntertieLMPClient:
 
                     if interval_elem is None or interval_elem.text is None:
                         continue
-                    if lmp_elem is None or lmp_elem.text is None or lmp_elem.text.strip() == "":
+                    if (
+                        lmp_elem is None
+                        or lmp_elem.text is None
+                        or lmp_elem.text.strip() == ""
+                    ):
                         continue
 
                     try:
                         interval = int(interval_elem.text)
                         lmp_mwh = float(lmp_elem.text)
-                        flag = flag_elem.text.strip() if flag_elem is not None and flag_elem.text else ""
+                        flag = (
+                            flag_elem.text.strip()
+                            if flag_elem is not None and flag_elem.text
+                            else ""
+                        )
                     except (ValueError, TypeError):
                         continue
 

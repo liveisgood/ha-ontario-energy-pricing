@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
@@ -64,7 +63,7 @@ class TestIESOLMPData:
             zone="TORONTO",
             delivery_date="2026-04-12",
             delivery_hour=14,
-            created_at=datetime(2026, 4, 12, 13, 22, 48, tzinfo=timezone.utc),
+            created_at=datetime(2026, 4, 12, 13, 22, 48, tzinfo=UTC),
             intervals=intervals,
         )
 
@@ -248,7 +247,9 @@ class TestIESOLMPClient:
         )
         mock_session = AsyncMock()
         mock_response = AsyncMock()
-        mock_response.raise_for_status = MagicMock(side_effect=aiohttp.ClientError("404 Not Found"))
+        mock_response.raise_for_status = MagicMock(
+            side_effect=aiohttp.ClientError("404 Not Found")
+        )
         mock_response.__aenter__ = AsyncMock(return_value=mock_response)
         mock_response.__aexit__ = AsyncMock(return_value=None)
         mock_session.get = MagicMock(return_value=mock_response)
@@ -316,7 +317,7 @@ class TestIESOLMPClient:
         # response mock (instead of an async get) keeps the coroutine awaited,
         # avoiding an un-awaited coroutine warning.
         mock_response = AsyncMock()
-        mock_response.__aenter__ = AsyncMock(side_effect=asyncio.TimeoutError())
+        mock_response.__aenter__ = AsyncMock(side_effect=TimeoutError())
         mock_response.__aexit__ = AsyncMock(return_value=None)
         mock_session.get = MagicMock(return_value=mock_response)
 
@@ -325,7 +326,10 @@ class TestIESOLMPClient:
         with pytest.raises(IESOLMPError) as exc_info:
             await client.async_get_current_lmp()
         # The error should mention timeout or the original exception
-        assert "timeout" in str(exc_info.value).lower() or exc_info.value.__cause__ is not None
+        assert (
+            "timeout" in str(exc_info.value).lower()
+            or exc_info.value.__cause__ is not None
+        )
         assert "TimeoutError" in str(exc_info.value)
         assert mock_session.get.call_count == 3
         assert sleep.await_count == 2

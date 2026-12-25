@@ -117,6 +117,7 @@ def test_outages_by_zone():
 
     # Test getting outages by zone (zones derived from equipment name)
     ne_outages = data.get_outages_by_zone("NORTHEAST")
+    assert ne_outages == []
     # B5G doesn't match a known prefix -> UNKNOWN
     unknown_outages = data.get_outages_by_zone("UNKNOWN")
     assert len(unknown_outages) > 0

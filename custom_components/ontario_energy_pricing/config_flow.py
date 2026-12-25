@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from typing import Any, Final
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
@@ -183,7 +182,7 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
                     result.get("entry_id"),
                 )
                 return result
-            except Exception as err:
+            except Exception as err:  # noqa: BLE001 - setup boundary reports the error
                 LOGGER.error(
                     "[CONFIG_FLOW] FAILED to create entry: %s\n%s",
                     err,

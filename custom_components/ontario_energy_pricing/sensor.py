@@ -39,7 +39,7 @@ async def async_setup_entry(
             type(coordinator).__name__,
             coordinator.last_update_success,
         )
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - setup boundary logs and skips
         LOGGER.error(
             "[SENSOR] FAILED to get coordinator from runtime_data: %s\n%s",
             err,
@@ -71,7 +71,7 @@ async def async_setup_entry(
             len(entities),
             [type(e).__name__ for e in entities],
         )
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - setup boundary logs and skips
         LOGGER.error(
             "[SENSOR] FAILED to create entity instances: %s\n%s",
             err,
@@ -82,7 +82,7 @@ async def async_setup_entry(
     try:
         async_add_entities(entities)
         LOGGER.debug("[SENSOR] async_add_entities called successfully")
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - setup boundary logs and skips
         LOGGER.error(
             "[SENSOR] FAILED in async_add_entities: %s\n%s",
             err,
@@ -248,9 +248,13 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
             "delivery_date": f.delivery_date,
             "avg_price_mwh": round(f.average_price_mwh, 2),
             "min_price_hour": f.min_price_hour.hour if f.min_price_hour else None,
-            "min_price_mwh": round(f.min_price_hour.zonal_price_mwh, 2) if f.min_price_hour else None,
+            "min_price_mwh": round(f.min_price_hour.zonal_price_mwh, 2)
+            if f.min_price_hour
+            else None,
             "max_price_hour": f.max_price_hour.hour if f.max_price_hour else None,
-            "max_price_mwh": round(f.max_price_hour.zonal_price_mwh, 2) if f.max_price_hour else None,
+            "max_price_mwh": round(f.max_price_hour.zonal_price_mwh, 2)
+            if f.max_price_hour
+            else None,
             "cheapest_4_hours": sorted(f.cheapest_hours(4)),
             "cheapest_8_hours": sorted(f.cheapest_hours(8)),
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
@@ -283,9 +287,13 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
             "delivery_date": f.delivery_date,
             "avg_price_mwh": round(f.average_price_mwh, 2),
             "min_price_hour": f.min_price_hour.hour if f.min_price_hour else None,
-            "min_price_mwh": round(f.min_price_hour.zonal_price_mwh, 2) if f.min_price_hour else None,
+            "min_price_mwh": round(f.min_price_hour.zonal_price_mwh, 2)
+            if f.min_price_hour
+            else None,
             "max_price_hour": f.max_price_hour.hour if f.max_price_hour else None,
-            "max_price_mwh": round(f.max_price_hour.zonal_price_mwh, 2) if f.max_price_hour else None,
+            "max_price_mwh": round(f.max_price_hour.zonal_price_mwh, 2)
+            if f.max_price_hour
+            else None,
             "cheapest_4_hours": sorted(f.cheapest_hours(4)),
             "cheapest_8_hours": sorted(f.cheapest_hours(8)),
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
@@ -611,12 +619,8 @@ class OntarioTotalDemandSensor(OntarioGridDataSensor):
             return {}
         return {
             "zone_count": len(demand),
-            "demand_by_zone": {
-                zone.zone: round(zone.demand_mw, 1) for zone in demand
-            },
-            "interval_timestamp": max(
-                zone.timestamp for zone in demand
-            ).isoformat(),
+            "demand_by_zone": {zone.zone: round(zone.demand_mw, 1) for zone in demand},
+            "interval_timestamp": max(zone.timestamp for zone in demand).isoformat(),
         }
 
 

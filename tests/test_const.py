@@ -5,13 +5,11 @@ import logging
 logging.basicConfig(level=logging.WARNING)
 
 # Load the const module directly
-with open(
-    "custom_components/ontario_energy_pricing/const.py", "r"
-) as f:
+with open("custom_components/ontario_energy_pricing/const.py", "r") as f:
     code = f.read()
 
 namespace = {"logging": logging}
-exec(code, namespace)
+exec(code, namespace)  # noqa: S102 - load module source without package imports
 
 get_zone_from_location = namespace["get_zone_from_location"]
 LOCATION_TO_ZONE = namespace["LOCATION_TO_ZONE"]
@@ -254,8 +252,12 @@ def test_resolve_thresholds_rejects_invalid_values():
             "demand_history_size": 1,
         }
     )
-    assert resolved["outage_capacity_threshold"] == defaults["outage_capacity_threshold"]
-    assert resolved["arbitrage_spread_threshold"] == defaults["arbitrage_spread_threshold"]
+    assert (
+        resolved["outage_capacity_threshold"] == defaults["outage_capacity_threshold"]
+    )
+    assert (
+        resolved["arbitrage_spread_threshold"] == defaults["arbitrage_spread_threshold"]
+    )
     assert resolved["demand_history_size"] == defaults["demand_history_size"]
 
 

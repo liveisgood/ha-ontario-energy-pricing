@@ -11,7 +11,9 @@ import pytest
 from custom_components.ontario_energy_pricing.const import THRESHOLD_DEFAULTS
 
 COMPONENT_DIR = (
-    Path(__file__).resolve().parent.parent / "custom_components" / "ontario_energy_pricing"
+    Path(__file__).resolve().parent.parent
+    / "custom_components"
+    / "ontario_energy_pricing"
 )
 SENSOR_PY = COMPONENT_DIR / "sensor.py"
 BINARY_SENSOR_PY = COMPONENT_DIR / "binary_sensor.py"
@@ -162,7 +164,9 @@ class TestTranslationsMatchCode:
         assert not missing, f"{json_path.name} missing sensor keys: {missing}"
         for key in SENSOR_KEYS:
             name = entity[key].get("name")
-            assert isinstance(name, str) and name.strip(), f"empty name for sensor.{key}"
+            assert isinstance(name, str) and name.strip(), (
+                f"empty name for sensor.{key}"
+            )
 
     def test_binary_sensor_keys_have_names(self, json_path: Path) -> None:
         entity = _load_json(json_path).get("entity", {}).get("binary_sensor", {})

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-
 from homeassistant.components.binary_sensor import (
     BinarySensorDeviceClass,
     BinarySensorEntity,
@@ -399,9 +398,7 @@ class TestBinarySensorMetadata:
             assert isinstance(device_class, BinarySensorDeviceClass)
 
     def test_device_class_semantics_by_entity(self) -> None:
-        by_key = {
-            spec["key"]: _instantiate(spec).device_class for spec in BINARY_SPECS
-        }
+        by_key = {spec["key"]: _instantiate(spec).device_class for spec in BINARY_SPECS}
         # PROBLEM is used only where ON means a problem/alert.
         assert {
             key
@@ -473,9 +470,7 @@ class TestBinarySensorMetadata:
         }
 
 
-@pytest.mark.parametrize(
-    "json_path", [STRINGS_JSON, EN_JSON], ids=["strings", "en"]
-)
+@pytest.mark.parametrize("json_path", [STRINGS_JSON, EN_JSON], ids=["strings", "en"])
 class TestTranslationMetadata:
     """Translation names and placeholders for every entity class."""
 
@@ -488,9 +483,7 @@ class TestTranslationMetadata:
             entity = _instantiate(spec)
             provided = _entity_attr(entity, "translation_placeholders") or {}
             assert isinstance(provided, dict)
-            assert all(
-                isinstance(value, str) and value for value in provided.values()
-            )
+            assert all(isinstance(value, str) and value for value in provided.values())
             assert _template_placeholders(template) == set(provided), spec["key"]
             assert template.format(**provided).strip()
 
@@ -503,9 +496,7 @@ class TestTranslationMetadata:
             entity = _instantiate(spec)
             provided = _entity_attr(entity, "translation_placeholders") or {}
             assert isinstance(provided, dict)
-            assert all(
-                isinstance(value, str) and value for value in provided.values()
-            )
+            assert all(isinstance(value, str) and value for value in provided.values())
             assert _template_placeholders(template) == set(provided), spec["key"]
             rendered = template.format(**provided).strip()
             assert rendered
@@ -536,9 +527,7 @@ class TestRegistration:
             options={CONF_CHEAPEST_WINDOWS: [dict(CHEAPEST_WINDOW)]},
         )
         added: list[Any] = []
-        await binary_sensor.async_setup_entry(
-            SimpleNamespace(), entry, added.extend
-        )
+        await binary_sensor.async_setup_entry(SimpleNamespace(), entry, added.extend)
         assert [type(entity) for entity in added] == [
             spec["cls"] for spec in BINARY_SPECS
         ]

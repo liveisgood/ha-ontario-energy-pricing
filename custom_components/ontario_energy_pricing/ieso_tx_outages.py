@@ -16,10 +16,8 @@ from .const import IESO_LMP_NAMESPACE
 from .exceptions import IESOPredispatchError
 from .ieso_http import describe_error, fetch_text
 
-
 IESO_TX_OUTAGES_URL: Final = (
-    "https://reports-public.ieso.ca/public/TxOutagesTodayAll/"
-    "PUB_TxOutagesTodayAll.xml"
+    "https://reports-public.ieso.ca/public/TxOutagesTodayAll/PUB_TxOutagesTodayAll.xml"
 )
 
 
@@ -57,7 +55,9 @@ class IESOTxOutagesData:
         A transmission outage is considered active if it has status 'IMPL'
         (implemented/in progress) per the IESO feed.
         """
-        return [o for o in self.outages if o.status in ("IMPL", "ACTIVE", "IN_PROGRESS")]
+        return [
+            o for o in self.outages if o.status in ("IMPL", "ACTIVE", "IN_PROGRESS")
+        ]
 
     def get_total_capacity_impact(self, zone: str | None = None) -> float:
         """Get total capacity impact in MW, optionally filtered by zone."""
@@ -130,7 +130,6 @@ class IESOTxOutagesClient:
         outages: list[IESOTxOutage] = []
 
         for request_elem in root.findall(".//ieso:OutageRequest", ns):
-            outage_id_elem = request_elem.find("ieso:OutageID", ns)
             planned_start_elem = request_elem.find("ieso:PlannedStart", ns)
             planned_end_elem = request_elem.find("ieso:PlannedEnd", ns)
             status_elem = request_elem.find("ieso:OutageRequestStatus", ns)
@@ -176,7 +175,11 @@ class IESOTxOutagesClient:
 
             # Determine outage reason from priority
             priority_elem = request_elem.find("ieso:Priority", ns)
-            reason = priority_elem.text.strip() if priority_elem is not None and priority_elem.text is not None else "Scheduled"
+            reason = (
+                priority_elem.text.strip()
+                if priority_elem is not None and priority_elem.text is not None
+                else "Scheduled"
+            )
 
             outages.append(
                 IESOTxOutage(
@@ -203,46 +206,125 @@ class IESOTxOutagesClient:
         """Derive IESO zone from equipment name using known station prefixes."""
         # Map common station/area prefixes to IESO zones
         known_prefixes = {
-            "BAIN": "EAST", "BLDG": "TORONTO", "BROOK": "EAST",
-            "BRUCE": "BRUCE", "BUR": "TORONTO", "CH": "NIAGARA",
-            "CHAPAIS": "NORTHEAST", "CHE": "NIAGARA", "CL": "OTTAWA",
-            "CLAR": "EAST", "CON": "SOUTHWEST", "DAR": "TORONTO",
-            "DAWN": "SOUTHWEST", "DOW": "EAST", "ELG": "SOUTHWEST",
-            "ELL": "NORTHEAST", "ERS": "NORTHEAST", "FORT": "NORTHWEST",
-            "FORT FRANCES": "NORTHWEST", "FORT WILLIAM": "NORTHWEST",
-            "GARD": "ESSA", "GORE": "SOUTHWEST", "GRE": "NIAGARA",
-            "GREEN": "EAST", "GRIFFIN": "TORONTO", "GRIM": "NIAGARA",
-            "HALD": "NIAGARA", "HAN": "SOUTHWEST", "HER": "TORONTO",
-            "HIGH": "TORONTO", "HIG": "TORONTO", "HOLT": "NORTHEAST",
-            "HURLE": "NORTHWEST", "HURON": "WEST", "KAP": "NORTHEAST",
-            "KIR": "NORTHEAST", "KORTR": "NORTHEAST", "LAKE": "TORONTO",
-            "LAM": "SOUTHWEST", "LEA": "EAST", "LONG": "SOUTHWEST",
-            "LONDON": "SOUTHWEST", "MAG": "NORTHEAST", "MAJESTIC": "EAST",
-            "MAN": "TORONTO", "MAR": "TORONTO", "MEAF": "WEST",
-            "MER": "TORONTO", "MID": "ESSA", "MISS": "TORONTO",
-            "MIL": "TORONTO", "MTN": "EAST", "NAG": "NIAGARA",
-            "NANT": "SOUTHWEST", "NEW": "TORONTO", "NIAG": "NIAGARA",
-            "NIP": "NORTHEAST", "NOR": "ESSA", "NORFOLK": "SOUTHWEST",
-            "NORTH": "NORTHEAST", "OAK": "TORONTO", "OAKV": "TORONTO",
-            "ORI": "ESSA", "OSHA": "TORONTO", "OTTA": "OTTAWA",
-            "OWER": "WEST", "PARK": "TORONTO", "PAUGAN": "NORTHEAST",
-            "PEL": "NIAGARA", "PER": "ESSA", "PERR": "NORTHEAST",
-            "PETA": "TORONTO", "PICK": "TORONTO", "PIN": "ESSA",
-            "PINE": "NORTHEAST", "PINO": "NORTHEAST", "PINY": "NORTHEAST",
-            "PLA": "OTTAWA", "POC": "NORTHEAST", "POR": "OTTAWA",
-            "PORT": "OTTAWA", "RAIN": "NORTHEAST", "RAM": "TORONTO",
-            "RAN": "NORTHEAST", "RED": "NORTHWEST", "RID": "EAST",
-            "RIVER": "NORTHEAST", "RYE": "OTTAWA", "SAP": "NORTHEAST",
-            "SAU": "NORTHEAST", "SCAR": "TORONTO", "SHAN": "NORTHEAST",
-            "SIE": "TORONTO", "SMOK": "NORTHEAST", "SPRING": "SOUTHWEST",
-            "STAD": "NIAGARA", "SUDB": "NORTHEAST", "TER": "ESSA",
-            "THOR": "NIAGARA", "THUN": "NORTHWEST", "THUNDER": "NORTHWEST",
-            "TIL": "SOUTHWEST", "TOR": "TORONTO", "TRAF": "TORONTO",
-            "TRAFAL": "TORONTO", "TRAIL": "NORTHEAST", "TWE": "NORTHEAST",
-            "UHT": "NORTHEAST", "UPPER": "NORTHEAST", "VIA": "ESSA",
-            "WASA": "ESSA", "WATER": "SOUTHWEST", "WAWA": "NORTHEAST",
-            "WEST": "SOUTHWEST", "WESTW": "NIAGARA", "WHIT": "TORONTO",
-            "WIND": "SOUTHWEST", "WINS": "SOUTHWEST", "WOOD": "SOUTHWEST",
+            "BAIN": "EAST",
+            "BLDG": "TORONTO",
+            "BROOK": "EAST",
+            "BRUCE": "BRUCE",
+            "BUR": "TORONTO",
+            "CH": "NIAGARA",
+            "CHAPAIS": "NORTHEAST",
+            "CHE": "NIAGARA",
+            "CL": "OTTAWA",
+            "CLAR": "EAST",
+            "CON": "SOUTHWEST",
+            "DAR": "TORONTO",
+            "DAWN": "SOUTHWEST",
+            "DOW": "EAST",
+            "ELG": "SOUTHWEST",
+            "ELL": "NORTHEAST",
+            "ERS": "NORTHEAST",
+            "FORT": "NORTHWEST",
+            "FORT FRANCES": "NORTHWEST",
+            "FORT WILLIAM": "NORTHWEST",
+            "GARD": "ESSA",
+            "GORE": "SOUTHWEST",
+            "GRE": "NIAGARA",
+            "GREEN": "EAST",
+            "GRIFFIN": "TORONTO",
+            "GRIM": "NIAGARA",
+            "HALD": "NIAGARA",
+            "HAN": "SOUTHWEST",
+            "HER": "TORONTO",
+            "HIGH": "TORONTO",
+            "HIG": "TORONTO",
+            "HOLT": "NORTHEAST",
+            "HURLE": "NORTHWEST",
+            "HURON": "WEST",
+            "KAP": "NORTHEAST",
+            "KIR": "NORTHEAST",
+            "KORTR": "NORTHEAST",
+            "LAKE": "TORONTO",
+            "LAM": "SOUTHWEST",
+            "LEA": "EAST",
+            "LONG": "SOUTHWEST",
+            "LONDON": "SOUTHWEST",
+            "MAG": "NORTHEAST",
+            "MAJESTIC": "EAST",
+            "MAN": "TORONTO",
+            "MAR": "TORONTO",
+            "MEAF": "WEST",
+            "MER": "TORONTO",
+            "MID": "ESSA",
+            "MISS": "TORONTO",
+            "MIL": "TORONTO",
+            "MTN": "EAST",
+            "NAG": "NIAGARA",
+            "NANT": "SOUTHWEST",
+            "NEW": "TORONTO",
+            "NIAG": "NIAGARA",
+            "NIP": "NORTHEAST",
+            "NOR": "ESSA",
+            "NORFOLK": "SOUTHWEST",
+            "NORTH": "NORTHEAST",
+            "OAK": "TORONTO",
+            "OAKV": "TORONTO",
+            "ORI": "ESSA",
+            "OSHA": "TORONTO",
+            "OTTA": "OTTAWA",
+            "OWER": "WEST",
+            "PARK": "TORONTO",
+            "PAUGAN": "NORTHEAST",
+            "PEL": "NIAGARA",
+            "PER": "ESSA",
+            "PERR": "NORTHEAST",
+            "PETA": "TORONTO",
+            "PICK": "TORONTO",
+            "PIN": "ESSA",
+            "PINE": "NORTHEAST",
+            "PINO": "NORTHEAST",
+            "PINY": "NORTHEAST",
+            "PLA": "OTTAWA",
+            "POC": "NORTHEAST",
+            "POR": "OTTAWA",
+            "PORT": "OTTAWA",
+            "RAIN": "NORTHEAST",
+            "RAM": "TORONTO",
+            "RAN": "NORTHEAST",
+            "RED": "NORTHWEST",
+            "RID": "EAST",
+            "RIVER": "NORTHEAST",
+            "RYE": "OTTAWA",
+            "SAP": "NORTHEAST",
+            "SAU": "NORTHEAST",
+            "SCAR": "TORONTO",
+            "SHAN": "NORTHEAST",
+            "SIE": "TORONTO",
+            "SMOK": "NORTHEAST",
+            "SPRING": "SOUTHWEST",
+            "STAD": "NIAGARA",
+            "SUDB": "NORTHEAST",
+            "TER": "ESSA",
+            "THOR": "NIAGARA",
+            "THUN": "NORTHWEST",
+            "THUNDER": "NORTHWEST",
+            "TIL": "SOUTHWEST",
+            "TOR": "TORONTO",
+            "TRAF": "TORONTO",
+            "TRAFAL": "TORONTO",
+            "TRAIL": "NORTHEAST",
+            "TWE": "NORTHEAST",
+            "UHT": "NORTHEAST",
+            "UPPER": "NORTHEAST",
+            "VIA": "ESSA",
+            "WASA": "ESSA",
+            "WATER": "SOUTHWEST",
+            "WAWA": "NORTHEAST",
+            "WEST": "SOUTHWEST",
+            "WESTW": "NIAGARA",
+            "WHIT": "TORONTO",
+            "WIND": "SOUTHWEST",
+            "WINS": "SOUTHWEST",
+            "WOOD": "SOUTHWEST",
             "ZONE": "EAST",
         }
         name_upper = equipment_name.upper().strip()

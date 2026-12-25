@@ -6,13 +6,11 @@ from datetime import datetime
 logging.basicConfig(level=logging.WARNING)
 
 # Load models module
-with open(
-    "custom_components/ontario_energy_pricing/models.py", "r"
-) as f:
+with open("custom_components/ontario_energy_pricing/models.py", "r") as f:
     code = f.read()
 
 namespace = {"logging": logging}
-exec(code, namespace)
+exec(code, namespace)  # noqa: S102 - load module source without package imports
 
 FuelMixData = namespace["FuelMixData"]
 

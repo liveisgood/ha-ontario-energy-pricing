@@ -151,11 +151,10 @@ def resolve_thresholds(
     return resolved
 
 
-def get_threshold(
-    options: Mapping[str, Any] | None, key: str
-) -> float | int:
+def get_threshold(options: Mapping[str, Any] | None, key: str) -> float | int:
     """Return one resolved threshold value for an option key."""
     return resolve_thresholds(options)[key]
+
 
 # Entity IDs
 SENSOR_CURRENT_LMP: Final = "current_lmp"

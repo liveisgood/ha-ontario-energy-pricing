@@ -61,9 +61,9 @@ class IESOConstraintShadowPrice:
     """Shadow prices for a specific transmission constraint."""
 
     constraint_name: str
-    hourly_prices: dict[int, "IESOHourlyShadowPrice"] = field(default_factory=dict)
+    hourly_prices: dict[int, IESOHourlyShadowPrice] = field(default_factory=dict)
 
-    def get_hour(self, hour: int) -> "IESOHourlyShadowPrice | None":
+    def get_hour(self, hour: int) -> IESOHourlyShadowPrice | None:
         """Get shadow prices for a specific hour."""
         return self.hourly_prices.get(hour)
 
@@ -76,9 +76,7 @@ class IESOShadowPricesData:
     created_at: datetime
     constraints: dict[str, IESOConstraintShadowPrice] = field(default_factory=dict)
 
-    def get_constraint(
-        self, constraint_name: str
-    ) -> "IESOConstraintShadowPrice | None":
+    def get_constraint(self, constraint_name: str) -> IESOConstraintShadowPrice | None:
         """Get shadow prices for a specific constraint."""
         return self.constraints.get(constraint_name)
 
@@ -147,9 +145,6 @@ class IESOShadowPricesClient:
 
         assert created_at_elem is not None and created_at_elem.text
         assert delivery_date_elem is not None and delivery_date_elem.text
-
-        created_at = datetime.fromisoformat(created_at_elem.text)
-        delivery_date = delivery_date_elem.text.strip()
 
         constraints: dict[str, IESOConstraintShadowPrice] = {}
 

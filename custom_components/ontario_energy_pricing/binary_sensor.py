@@ -116,10 +116,8 @@ def _shadow_price_summary(shadow_prices: Any) -> dict[str, Any]:
                 if price > 0:
                     constraint_binding = True
                     binding_interval_count += 1
-                if price > constraint_max:
-                    constraint_max = price
-                if price > max_price:
-                    max_price = price
+                constraint_max = max(constraint_max, price)
+                max_price = max(max_price, price)
         if constraint_binding:
             binding_constraint_names.append(constraint_name)
         constraint_avg = (
@@ -218,9 +216,7 @@ class OntarioCheapestHoursBinarySensor(
         ):
             return None
 
-        current_hour = _current_ieso_hour(
-            data, getattr(self.coordinator, "hass", None)
-        )
+        current_hour = _current_ieso_hour(data, getattr(self.coordinator, "hass", None))
         num_hours = self._window_config.get("window_hours", 16)
         return data.forecast_today.is_in_cheapest_hours(current_hour, num_hours)
 
@@ -235,9 +231,7 @@ class OntarioCheapestHoursBinarySensor(
         ):
             return None
         num_hours = self._window_config.get("window_hours", 16)
-        current_hour = _current_ieso_hour(
-            data, getattr(self.coordinator, "hass", None)
-        )
+        current_hour = _current_ieso_hour(data, getattr(self.coordinator, "hass", None))
         cheapest = data.forecast_today.cheapest_hours(num_hours)
         return {
             "cheapest_hours": sorted(cheapest),
@@ -506,16 +500,12 @@ class OntarioGridStressedSensor(
         # Add shadow prices attributes if available
         if data.shadow_prices:
             shadow_summary = _shadow_price_summary(data.shadow_prices)
-            binding_constraint_names = shadow_summary[
-                "binding_constraint_names"
-            ]
+            binding_constraint_names = shadow_summary["binding_constraint_names"]
             attrs.update(
                 {
                     "shadow_price_avg": round(shadow_summary["avg_price"], 2),
                     "shadow_price_max": round(shadow_summary["max_price"], 2),
-                    "shadow_price_binding_constraints": len(
-                        binding_constraint_names
-                    ),
+                    "shadow_price_binding_constraints": len(binding_constraint_names),
                     "shadow_price_binding_intervals": shadow_summary[
                         "binding_interval_count"
                     ],
@@ -687,9 +677,7 @@ class OntarioCongestionPricingBinarySensor(
             "shadow_price_avg": round(shadow_summary["avg_price"], 2),
             "shadow_price_max": round(shadow_summary["max_price"], 2),
             "shadow_price_binding_constraints": len(binding_constraint_names),
-            "shadow_price_binding_intervals": shadow_summary[
-                "binding_interval_count"
-            ],
+            "shadow_price_binding_intervals": shadow_summary["binding_interval_count"],
             "binding_constraint_names": binding_constraint_names,
             "top_constraints": shadow_summary["constraint_details"][:5],
         }
@@ -877,11 +865,7 @@ class OntarioDemandAnomalyBinarySensor(
         # Detection compares the current interval against *previous* intervals.
         # If is_on has already recorded the current interval at the deque tail,
         # exclude it so the reported median matches the detection baseline.
-        if (
-            history_list
-            and latest_ts is not None
-            and self._last_demand_ts == latest_ts
-        ):
+        if history_list and latest_ts is not None and self._last_demand_ts == latest_ts:
             history_list = history_list[:-1]
         if not history_list:
             median_demand = 0.0

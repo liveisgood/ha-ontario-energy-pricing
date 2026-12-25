@@ -140,7 +140,9 @@ def test_outage_induced_filtering():
     """'Internal System Conditions' limits are NOT outage-induced."""
     limits = _parse_feed(SAMPLE_XML, NOW)
     for l in limits:
-        assert "O/S" in l.comments.upper(), f"{l.interface_name} should be outage-induced"
+        assert "O/S" in l.comments.upper(), (
+            f"{l.interface_name} should be outage-induced"
+        )
 
 
 def test_expired_limit_excluded():
@@ -165,7 +167,9 @@ def test_zone_mapping():
     fio = next(l for l in limits if "Ottawa" in l.interface_name)
     assert "OTTAWA" in fio.zones
 
-    ewte = next(l for l in limits if "EAST-WEST TRANSFER EAST" in l.interface_name.upper())
+    ewte = next(
+        l for l in limits if "EAST-WEST TRANSFER EAST" in l.interface_name.upper()
+    )
     assert "TORONTO" in ewte.zones
     assert "EAST" in ewte.zones
 
@@ -206,8 +210,12 @@ def test_deduplication_across_feeds():
     seen: set = set()
     merged: list[IESOTxLimit] = []
     for limit in feed1 + feed2:
-        key = (limit.interface_name, limit.operating_limit_mw,
-               limit.start_date.isoformat(), limit.end_date.isoformat())
+        key = (
+            limit.interface_name,
+            limit.operating_limit_mw,
+            limit.start_date.isoformat(),
+            limit.end_date.isoformat(),
+        )
         if key in seen:
             continue
         seen.add(key)
@@ -234,6 +242,7 @@ def test_empty_feed():
 def _async_return(value):
     async def _ret():
         return value
+
     return _ret
 
 

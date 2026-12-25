@@ -106,7 +106,6 @@ class IESOForecastData:
         return current_hour in self.cheapest_hours(num_hours)
 
 
-
 class IESOPredispatchClient:
     """Client for IESO Predispatch and Day-Ahead XML feeds."""
 

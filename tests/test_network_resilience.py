@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock
 
@@ -83,9 +82,7 @@ class FakeSession:
 
 def _response_error(status: int, message: str = "error") -> aiohttp.ClientResponseError:
     """Build a realistic ClientResponseError with a status code."""
-    return aiohttp.ClientResponseError(
-        MagicMock(), (), status=status, message=message
-    )
+    return aiohttp.ClientResponseError(MagicMock(), (), status=status, message=message)
 
 
 def _patch_sleep(monkeypatch) -> AsyncMock:
@@ -105,7 +102,7 @@ class TestTransientRetry:
         session = FakeSession(
             [
                 aiohttp.ClientConnectionError("connection lost"),
-                asyncio.TimeoutError(),
+                TimeoutError(),
                 FakeResponse(SAMPLE_LMP_XML),
             ]
         )
@@ -123,7 +120,10 @@ class TestTransientRetry:
         """OSError connection resets are treated as transient and retried."""
         sleep = _patch_sleep(monkeypatch)
         session = FakeSession(
-            [ConnectionResetError("connection reset by peer"), FakeResponse(SAMPLE_LMP_XML)]
+            [
+                ConnectionResetError("connection reset by peer"),
+                FakeResponse(SAMPLE_LMP_XML),
+            ]
         )
         client = IESOLMPClient(session=session)  # type: ignore[arg-type]
 
@@ -250,17 +250,17 @@ class TestErrorDescriptions:
 
     def test_describe_error_includes_class_name(self) -> None:
         """Empty-message errors still produce a diagnosable description."""
-        assert ieso_http.describe_error(asyncio.TimeoutError()) == "TimeoutError"
+        assert ieso_http.describe_error(TimeoutError()) == "TimeoutError"
         assert ieso_http.describe_error(aiohttp.ClientError()) == "ClientError"
-        assert ieso_http.describe_error(aiohttp.ClientError("boom")) == "ClientError: boom"
+        assert (
+            ieso_http.describe_error(aiohttp.ClientError("boom")) == "ClientError: boom"
+        )
 
     @pytest.mark.asyncio
     async def test_empty_message_fetch_error_is_not_blank(self, monkeypatch) -> None:
         """A bare TimeoutError does not produce a blank error detail."""
         _patch_sleep(monkeypatch)
-        session = FakeSession(
-            [asyncio.TimeoutError(), asyncio.TimeoutError(), asyncio.TimeoutError()]
-        )
+        session = FakeSession([TimeoutError(), TimeoutError(), TimeoutError()])
         client = IESOLMPClient(session=session)  # type: ignore[arg-type]
 
         with pytest.raises(IESOLMPError) as exc_info:
@@ -276,8 +276,14 @@ class TestErrorDescriptions:
             assert _unwrap(IESOPredispatchError(""), "other feed") is None
 
         messages = [record.getMessage() for record in caplog.records]
-        assert any("Unexpected error fetching IESO test feed: RuntimeError" == m for m in messages)
-        assert any("Failed to fetch IESO other feed: IESOPredispatchError" == m for m in messages)
+        assert any(
+            "Unexpected error fetching IESO test feed: RuntimeError" == m
+            for m in messages
+        )
+        assert any(
+            "Failed to fetch IESO other feed: IESOPredispatchError" == m
+            for m in messages
+        )
 
 
 class TestUnwrapRetention:
@@ -311,7 +317,7 @@ class TestTransientClassification:
             (_response_error(500, "Server Error"), True),
             (_response_error(503, "Unavailable"), True),
             (aiohttp.ClientConnectionError("reset"), True),
-            (asyncio.TimeoutError(), True),
+            (TimeoutError(), True),
             (ConnectionResetError("reset"), True),
             (ValueError("bad"), False),
         ],

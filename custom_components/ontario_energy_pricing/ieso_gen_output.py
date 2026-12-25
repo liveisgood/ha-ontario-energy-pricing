@@ -13,10 +13,7 @@ from .const import IESO_LMP_NAMESPACE
 from .exceptions import IESOPredispatchError
 from .ieso_http import describe_error, fetch_text
 
-
-IESO_GEN_OUTPUT_URL: Final = (
-    "https://reports-public.ieso.ca/public/GenOutputbyFuelHourly/PUB_GenOutputbyFuelHourly.xml"
-)
+IESO_GEN_OUTPUT_URL: Final = "https://reports-public.ieso.ca/public/GenOutputbyFuelHourly/PUB_GenOutputbyFuelHourly.xml"
 
 
 @dataclass
@@ -205,6 +202,10 @@ class IESOGenOutputClient:
             return data
 
         except ET.ParseError as err:
-            raise IESOPredispatchError(f"Failed to parse gen output XML: {err}") from err
+            raise IESOPredispatchError(
+                f"Failed to parse gen output XML: {err}"
+            ) from err
         except Exception as err:
-            raise IESOPredispatchError(f"Unexpected error parsing gen output: {err}") from err
+            raise IESOPredispatchError(
+                f"Unexpected error parsing gen output: {err}"
+            ) from err

@@ -44,7 +44,7 @@ REQUIRED_FEED_GRACE_UPDATES: Final = 3
 
 async def _async_none() -> None:
     """Return None asynchronously; placeholder for disabled optional clients."""
-    return None
+    return
 
 
 def _unwrap(result: object, label: str, previous: Any = None) -> Any:
@@ -313,9 +313,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             self._tx_outages_client.fetch()
             if self._tx_outages_client
             else _async_none(),
-            self._tx_limits_client.fetch()
-            if self._tx_limits_client
-            else _async_none(),
+            self._tx_limits_client.fetch() if self._tx_limits_client else _async_none(),
             self._shadow_prices_client.fetch()
             if self._shadow_prices_client
             else _async_none(),

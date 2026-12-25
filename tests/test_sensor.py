@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
 import pytest
-
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
@@ -46,8 +45,8 @@ from custom_components.ontario_energy_pricing.sensor import (
     OntarioRenewablePercentageSensor,
     OntarioShadowPriceAvgSensor,
     OntarioShadowPriceMaxSensor,
-    OntarioTotalRateSensor,
     OntarioTotalDemandSensor,
+    OntarioTotalRateSensor,
     OntarioZonalDemandSensor,
     async_setup_entry,
 )
@@ -69,7 +68,7 @@ def _make_forecast(delivery_date: str = "2026-04-12") -> IESOForecastData:
     ]
     return IESOForecastData(
         delivery_date=delivery_date,
-        created_at=datetime(2026, 4, 12, 6, 0, tzinfo=timezone.utc),
+        created_at=datetime(2026, 4, 12, 6, 0, tzinfo=UTC),
         hours=hours,
     )
 
@@ -77,7 +76,7 @@ def _make_forecast(delivery_date: str = "2026-04-12") -> IESOForecastData:
 def _make_fuel_mix() -> FuelMixData:
     """Build fuel mix data with known totals for sensor assertions."""
     return FuelMixData(
-        timestamp=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        timestamp=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
         nuclear_mw=8000.0,
         hydro_mw=2000.0,
         wind_mw=500.0,
@@ -101,21 +100,20 @@ def _make_shadow_data(
     constraints = {
         name: IESOConstraintShadowPrice(
             constraint_name=name,
-            hourly_prices={
-                1: IESOHourlyShadowPrice(hour=1, intervals=intervals)
-            },
+            hourly_prices={1: IESOHourlyShadowPrice(hour=1, intervals=intervals)},
         )
         for name, intervals in constraint_intervals.items()
     }
     return IESOShadowPricesData(
         delivery_date="2026-04-12",
-        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
         constraints=constraints,
     )
 
 
 def _make_intertie_data() -> IESOIntertieLMPData:
     """Build intertie LMP data with two points across two intervals."""
+
     def point(name: str, interval: int, lmp_mwh: float) -> IESOIntertieLMP:
         return IESOIntertieLMP(
             intertie_point=name,
@@ -129,7 +127,7 @@ def _make_intertie_data() -> IESOIntertieLMPData:
     return IESOIntertieLMPData(
         delivery_date="2026-04-12",
         delivery_hour=14,
-        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
         lmp_data=[
             point("EC.MARITIMES_NYSI:LMP", 1, 30.0),
             point("EC.MARITIMES_NYSI:LMP", 2, 40.0),
@@ -141,7 +139,7 @@ def _make_intertie_data() -> IESOIntertieLMPData:
 
 def _make_demand_data() -> IESODemandZonalData:
     """Build zonal demand data for one interval across three zones."""
-    ts = datetime(2026, 4, 12, 13, 5, tzinfo=timezone.utc)
+    ts = datetime(2026, 4, 12, 13, 5, tzinfo=UTC)
     return IESODemandZonalData(
         demand_data=[
             IESODemandZoneData(zone="TORONTO", timestamp=ts, demand_mw=5200.5),
@@ -153,9 +151,8 @@ def _make_demand_data() -> IESODemandZonalData:
 
 def _make_outages_data() -> IESOTxOutagesData:
     """Build transmission outage data with mixed statuses and zones."""
-    def outage(
-        name: str, zone: str, status: str, capacity_mw: float
-    ) -> IESOTxOutage:
+
+    def outage(name: str, zone: str, status: str, capacity_mw: float) -> IESOTxOutage:
         return IESOTxOutage(
             equipment_name=name,
             equipment_type="Line",
@@ -171,7 +168,7 @@ def _make_outages_data() -> IESOTxOutagesData:
 
     return IESOTxOutagesData(
         delivery_date="2026-04-12",
-        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
         outages=[
             outage("FORT WILLIAM", "NORTHWEST", "IMPL", 150.0),
             outage("TORONTO NORTH", "TORONTO", "IMPL", 80.0),
@@ -571,7 +568,7 @@ class TestIntertieLMPSensor:
             intertie_lmp=IESOIntertieLMPData(
                 delivery_date="2026-04-12",
                 delivery_hour=14,
-                created_at=datetime(2026, 4, 12, 13, 0, tzinfo=timezone.utc),
+                created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
                 lmp_data=[],
             ),
         )

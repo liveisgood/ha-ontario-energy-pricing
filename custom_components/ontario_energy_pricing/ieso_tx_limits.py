@@ -36,10 +36,14 @@ from .exceptions import IESOPredispatchError
 from .ieso_http import fetch_text
 
 IESO_TX_LIMITS_URLS: Final = (
-    "https://reports-public.ieso.ca/public/TxLimitsOutage0to2Days/"
-    "PUB_TxLimitsOutage0to2Days.xml",
-    "https://reports-public.ieso.ca/public/TxLimitsOutage3to34Days/"
-    "PUB_TxLimitsOutage3to34Days.xml",
+    (
+        "https://reports-public.ieso.ca/public/TxLimitsOutage0to2Days/"
+        "PUB_TxLimitsOutage0to2Days.xml"
+    ),
+    (
+        "https://reports-public.ieso.ca/public/TxLimitsOutage3to34Days/"
+        "PUB_TxLimitsOutage3to34Days.xml"
+    ),
 )
 
 IESO_LMP_NAMESPACE: Final = "http://www.ieso.ca/schema"
@@ -114,10 +118,7 @@ class IESOTxLimitsData:
     def get_internal_for_zone(self, zone: str) -> list[IESOTxLimit]:
         """Get internal constraints affecting a specific zone."""
         zone_u = zone.upper()
-        return [
-            l for l in self.limits
-            if l.is_internal and zone_u in l.zones
-        ]
+        return [l for l in self.limits if l.is_internal and zone_u in l.zones]
 
     def get_intertie_limits(self) -> list[IESOTxLimit]:
         """Get intertie constraints (provincial import/export, informational)."""
@@ -147,8 +148,12 @@ class IESOTxLimitsClient:
             feed_limits = self._parse_xml(content, now)
 
             for limit in feed_limits:
-                key = (limit.interface_name, limit.operating_limit_mw,
-                       limit.start_date.isoformat(), limit.end_date.isoformat())
+                key = (
+                    limit.interface_name,
+                    limit.operating_limit_mw,
+                    limit.start_date.isoformat(),
+                    limit.end_date.isoformat(),
+                )
                 if key in seen:
                     continue
                 seen.add(key)
@@ -168,7 +173,9 @@ class IESOTxLimitsClient:
 
         for tfd in root.findall(".//ieso:TransmissionFacilityData", ns):
             tf_elem = tfd.find("ieso:TransmissionFacility", ns)
-            facility = tf_elem.text.strip() if tf_elem is not None and tf_elem.text else ""
+            facility = (
+                tf_elem.text.strip() if tf_elem is not None and tf_elem.text else ""
+            )
 
             for iface in tfd.findall("ieso:InterfaceData", ns):
                 iname_elem = iface.find("ieso:InterfaceName", ns)

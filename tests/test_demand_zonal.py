@@ -3,7 +3,7 @@
 from unittest.mock import MagicMock
 
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
-   IESODemandZonalClient,
+    IESODemandZonalClient,
 )
 
 # Real IESO format: 3 metadata lines, then header, then data rows
@@ -27,98 +27,98 @@ Date,Hour,Interval,Ontario Demand,NORTHWEST,NORTHEAST,OTTAWA,EAST,TORONTO,ESSA,B
 
 
 def test_parse_demand_zonal_csv():
-   """Test parsing of demand zonal CSV.
+    """Test parsing of demand zonal CSV.
 
-   The IESO RealtimeDemandZonal CSV is a cumulative year-to-date file. The
-   parser keeps only the **latest 5-minute interval** (one entry per zone) to
-   avoid loading hundreds of thousands of rows every update, and scales values
-   x10 because the feed publishes demand in units of 0.1 MW (verified against
-   IESO RealtimeTotals XML which reports Ontario Demand ~18,900 MW).
-   """
-   client = IESODemandZonalClient(MagicMock())
-   data = client._parse_csv(SAMPLE_CSV)
+    The IESO RealtimeDemandZonal CSV is a cumulative year-to-date file. The
+    parser keeps only the **latest 5-minute interval** (one entry per zone) to
+    avoid loading hundreds of thousands of rows every update, and scales values
+    x10 because the feed publishes demand in units of 0.1 MW (verified against
+    IESO RealtimeTotals XML which reports Ontario Demand ~18,900 MW).
+    """
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(SAMPLE_CSV)
 
-   # Only the latest interval (last data row) is retained: 10 zones x 1 = 10.
-   assert len(data.demand_data) == 10
+    # Only the latest interval (last data row) is retained: 10 zones x 1 = 10.
+    assert len(data.demand_data) == 10
 
-   # Latest row is hour=1, interval=6 -> Toronto=464 (raw) -> 4640 MW.
-   toronto_entries = data.get_demand_by_zone("TORONTO")
-   assert len(toronto_entries) == 1
-   assert toronto_entries[0].demand_mw == 4640.0
+    # Latest row is hour=1, interval=6 -> Toronto=464 (raw) -> 4640 MW.
+    toronto_entries = data.get_demand_by_zone("TORONTO")
+    assert len(toronto_entries) == 1
+    assert toronto_entries[0].demand_mw == 4640.0
 
-   # Latest row Ottawa=87 (raw) -> 870 MW.
-   ottawa_entries = data.get_demand_by_zone("OTTAWA")
-   assert len(ottawa_entries) == 1
-   assert ottawa_entries[0].demand_mw == 870.0
+    # Latest row Ottawa=87 (raw) -> 870 MW.
+    ottawa_entries = data.get_demand_by_zone("OTTAWA")
+    assert len(ottawa_entries) == 1
+    assert ottawa_entries[0].demand_mw == 870.0
 
-   # Check zones available
-   zones = data.get_zones()
-   expected_zones = {
-      "NORTHWEST",
-      "NORTHEAST",
-      "OTTAWA",
-      "EAST",
-      "TORONTO",
-      "ESSA",
-      "BRUCE",
-      "SOUTHWEST",
-      "NIAGARA",
-      "WEST",
-   }
-   assert set(zones) == expected_zones
+    # Check zones available
+    zones = data.get_zones()
+    expected_zones = {
+        "NORTHWEST",
+        "NORTHEAST",
+        "OTTAWA",
+        "EAST",
+        "TORONTO",
+        "ESSA",
+        "BRUCE",
+        "SOUTHWEST",
+        "NIAGARA",
+        "WEST",
+    }
+    assert set(zones) == expected_zones
 
 
 def test_get_demand_by_zone():
-   """Test getting demand data by zone (latest interval only)."""
-   client = IESODemandZonalClient(MagicMock())
-   data = client._parse_csv(SAMPLE_CSV)
+    """Test getting demand data by zone (latest interval only)."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(SAMPLE_CSV)
 
-   toronto_data = data.get_demand_by_zone("TORONTO")
-   assert len(toronto_data) == 1  # latest interval only
-   # Timestamp for hour=1, interval=6 -> 00:25
-   assert toronto_data[0].timestamp.minute == 25
+    toronto_data = data.get_demand_by_zone("TORONTO")
+    assert len(toronto_data) == 1  # latest interval only
+    # Timestamp for hour=1, interval=6 -> 00:25
+    assert toronto_data[0].timestamp.minute == 25
 
 
 def test_get_latest_demand_by_zone():
-   """Test getting the most recent demand data by zone (scaled to MW)."""
-   client = IESODemandZonalClient(MagicMock())
-   data = client._parse_csv(SAMPLE_CSV)
+    """Test getting the most recent demand data by zone (scaled to MW)."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(SAMPLE_CSV)
 
-   latest_toronto = data.get_latest_demand_by_zone("TORONTO")
-   assert latest_toronto is not None
-   assert latest_toronto.zone == "TORONTO"
-   # Last row Toronto=464 (raw, 0.1 MW units) -> 4640.0 MW
-   assert latest_toronto.demand_mw == 4640.0
+    latest_toronto = data.get_latest_demand_by_zone("TORONTO")
+    assert latest_toronto is not None
+    assert latest_toronto.zone == "TORONTO"
+    # Last row Toronto=464 (raw, 0.1 MW units) -> 4640.0 MW
+    assert latest_toronto.demand_mw == 4640.0
 
-   latest_ottawa = data.get_latest_demand_by_zone("OTTAWA")
-   assert latest_ottawa is not None
-   assert latest_ottawa.zone == "OTTAWA"
-   # Last row Ottawa=87 (raw) -> 870.0 MW
-   assert latest_ottawa.demand_mw == 870.0
+    latest_ottawa = data.get_latest_demand_by_zone("OTTAWA")
+    assert latest_ottawa is not None
+    assert latest_ottawa.zone == "OTTAWA"
+    # Last row Ottawa=87 (raw) -> 870.0 MW
+    assert latest_ottawa.demand_mw == 870.0
 
 
 def test_empty_demand_zonal():
-   """Test parsing of empty demand zonal CSV."""
-   client = IESODemandZonalClient(MagicMock())
-   data = client._parse_csv(EMPTY_CSV)
+    """Test parsing of empty demand zonal CSV."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(EMPTY_CSV)
 
-   assert len(data.demand_data) == 0
-   assert data.get_zones() == []
+    assert len(data.demand_data) == 0
+    assert data.get_zones() == []
 
 
 def test_get_latest_demand_by_zone_empty():
-   """Test getting latest demand from empty data returns None."""
-   client = IESODemandZonalClient(MagicMock())
-   data = client._parse_csv(EMPTY_CSV)
+    """Test getting latest demand from empty data returns None."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(EMPTY_CSV)
 
-   result = data.get_latest_demand_by_zone("TORONTO")
-   assert result is None
+    result = data.get_latest_demand_by_zone("TORONTO")
+    assert result is None
 
 
 if __name__ == "__main__":
-   test_parse_demand_zonal_csv()
-   test_get_demand_by_zone()
-   test_get_latest_demand_by_zone()
-   test_empty_demand_zonal()
-   test_get_latest_demand_by_zone_empty()
-   print("✅ All Demand Zonal tests passed!")
+    test_parse_demand_zonal_csv()
+    test_get_demand_by_zone()
+    test_get_latest_demand_by_zone()
+    test_empty_demand_zonal()
+    test_get_latest_demand_by_zone_empty()
+    print("✅ All Demand Zonal tests passed!")

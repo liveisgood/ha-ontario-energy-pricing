@@ -7,27 +7,6 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from custom_components.ontario_energy_pricing import binary_sensor
-from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
-    IESODemandZonalData,
-    IESODemandZoneData,
-)
-from custom_components.ontario_energy_pricing.ieso_predispatch import (
-    IESOForecastData,
-    IESOForecastHour,
-)
-from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
-    IESOConstraintShadowPrice,
-    IESOHourlyShadowPrice,
-    IESOShadowPricesData,
-)
-from custom_components.ontario_energy_pricing.ieso_intertie_lmp import (
-    IESOIntertieLMP,
-    IESOIntertieLMPData,
-)
-from custom_components.ontario_energy_pricing.ieso_tx_outages import (
-    IESOTxOutage,
-    IESOTxOutagesData,
-)
 from custom_components.ontario_energy_pricing.const import (
     CONF_ARBITRAGE_SPREAD_THRESHOLD,
     CONF_BINDING_CONSTRAINTS_THRESHOLD,
@@ -38,20 +17,35 @@ from custom_components.ontario_energy_pricing.const import (
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
 )
+from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
+    IESODemandZonalData,
+    IESODemandZoneData,
+)
+from custom_components.ontario_energy_pricing.ieso_intertie_lmp import (
+    IESOIntertieLMP,
+    IESOIntertieLMPData,
+)
+from custom_components.ontario_energy_pricing.ieso_predispatch import (
+    IESOForecastData,
+    IESOForecastHour,
+)
+from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
+    IESOConstraintShadowPrice,
+    IESOHourlyShadowPrice,
+    IESOShadowPricesData,
+)
+from custom_components.ontario_energy_pricing.ieso_tx_outages import (
+    IESOTxOutage,
+    IESOTxOutagesData,
+)
 
 
-def _make_forecast(
-    delivery_date: str, cheap_hours: set[int]
-) -> IESOForecastData:
+def _make_forecast(delivery_date: str, cheap_hours: set[int]) -> IESOForecastData:
     """Build a 24-hour forecast whose cheapest hours are cheap_hours."""
     hours: list[IESOForecastHour] = []
     ranked = sorted(cheap_hours)
     for hour in range(1, 25):
-        price = (
-            float(ranked.index(hour) + 1)
-            if hour in cheap_hours
-            else 100.0 + hour
-        )
+        price = float(ranked.index(hour) + 1) if hour in cheap_hours else 100.0 + hour
         hours.append(
             IESOForecastHour(
                 hour=hour,
@@ -124,15 +118,13 @@ def _make_outages(capacity_mw: float, count: int = 1) -> IESOTxOutagesData:
 
 
 def _make_shadow_data(
-    constraint_intervals: dict[str, dict[int, float]]
+    constraint_intervals: dict[str, dict[int, float]],
 ) -> IESOShadowPricesData:
     """Build shadow price data from {constraint: {interval: price}}."""
     constraints = {
         name: IESOConstraintShadowPrice(
             constraint_name=name,
-            hourly_prices={
-                1: IESOHourlyShadowPrice(hour=1, intervals=intervals)
-            },
+            hourly_prices={1: IESOHourlyShadowPrice(hour=1, intervals=intervals)},
         )
         for name, intervals in constraint_intervals.items()
     }
@@ -143,16 +135,16 @@ def _make_shadow_data(
     )
 
 
-def test_cheapest_hours_uses_feed_delivery_hour(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cheapest_hours_uses_feed_delivery_hour(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """The feed's delivery_hour must win over naive local system time."""
     fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
     monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
 
     forecast = _make_forecast("2026-01-15", {3, 4, 5})
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
-        _make_coordinator(
-            SimpleNamespace(forecast_today=forecast, delivery_hour=3)
-        ),
+        _make_coordinator(SimpleNamespace(forecast_today=forecast, delivery_hour=3)),
         {"name": "Test", "window_hours": 3},
     )
 
@@ -172,9 +164,7 @@ def test_cheapest_hours_feed_hour_not_in_cheapest_window(
     forecast = _make_forecast("2026-01-15", {3, 4, 5})
     # Local time would suggest IESO hour 4 (cheap); feed says hour 6 (not cheap).
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
-        _make_coordinator(
-            SimpleNamespace(forecast_today=forecast, delivery_hour=6)
-        ),
+        _make_coordinator(SimpleNamespace(forecast_today=forecast, delivery_hour=6)),
         {"name": "Test", "window_hours": 3},
     )
 
@@ -195,9 +185,7 @@ def test_cheapest_hours_invalid_feed_hour_falls_back_to_aware_local_hour(
     forecast = _make_forecast("2026-01-15", {3, 4, 14})
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
         _make_coordinator(
-            SimpleNamespace(
-                forecast_today=forecast, delivery_hour=delivery_hour
-            )
+            SimpleNamespace(forecast_today=forecast, delivery_hour=delivery_hour)
         ),
         {"name": "Test", "window_hours": 3},
     )
@@ -237,9 +225,7 @@ def test_cheapest_hours_stale_forecast_is_unknown(
     stale_forecast = _make_forecast("2026-01-14", {3, 4, 5})
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
         _make_coordinator(
-            SimpleNamespace(
-                forecast_today=stale_forecast, delivery_hour=3
-            )
+            SimpleNamespace(forecast_today=stale_forecast, delivery_hour=3)
         ),
         {"name": "Test", "window_hours": 3},
     )
@@ -257,9 +243,7 @@ def test_cheapest_hours_current_forecast_is_evaluated(
 
     forecast = _make_forecast("2026-01-15", {3, 4, 5})
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
-        _make_coordinator(
-            SimpleNamespace(forecast_today=forecast, delivery_hour=3)
-        ),
+        _make_coordinator(SimpleNamespace(forecast_today=forecast, delivery_hour=3)),
         {"name": "Test", "window_hours": 3},
     )
 
@@ -268,9 +252,7 @@ def test_cheapest_hours_current_forecast_is_evaluated(
 
 def test_congestion_counts_distinct_binding_constraints() -> None:
     """One constraint with many positive intervals is one binding constraint."""
-    shadow_data = _make_shadow_data(
-        {"C1": {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}}
-    )
+    shadow_data = _make_shadow_data({"C1": {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}})
     sensor = binary_sensor.OntarioCongestionPricingBinarySensor(
         _make_coordinator(SimpleNamespace(shadow_prices=shadow_data))
     )
@@ -307,9 +289,7 @@ def test_congestion_threshold_counts_distinct_constraints() -> None:
 
 def test_grid_stressed_shadow_attributes_count_distinct_constraints() -> None:
     """Grid-stressed attrs should report distinct constraints, not intervals."""
-    shadow_data = _make_shadow_data(
-        {"C1": {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}}
-    )
+    shadow_data = _make_shadow_data({"C1": {1: 1.0, 2: 1.0, 3: 1.0, 4: 1.0, 5: 1.0}})
     data = SimpleNamespace(
         current_lmp_kwh=1.0,
         fuel_mix=None,
@@ -317,9 +297,7 @@ def test_grid_stressed_shadow_attributes_count_distinct_constraints() -> None:
         shadow_prices=shadow_data,
         intertie_lmp=None,
     )
-    sensor = binary_sensor.OntarioGridStressedSensor(
-        _make_coordinator(data)
-    )
+    sensor = binary_sensor.OntarioGridStressedSensor(_make_coordinator(data))
 
     attrs = sensor.extra_state_attributes
     assert attrs is not None
@@ -499,8 +477,7 @@ def test_grid_stressed_uses_configured_outage_capacity_threshold() -> None:
         intertie_lmp=None,
     )
     assert (
-        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
-        is True
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on is True
     )
     configured = binary_sensor.OntarioGridStressedSensor(
         _make_coordinator(data, {CONF_OUTAGE_CAPACITY_THRESHOLD: 700.0})
@@ -518,8 +495,7 @@ def test_grid_stressed_uses_configured_outage_count_threshold() -> None:
         intertie_lmp=None,
     )
     assert (
-        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
-        is True
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on is True
     )
     configured = binary_sensor.OntarioGridStressedSensor(
         _make_coordinator(data, {CONF_OUTAGE_COUNT_THRESHOLD: 10})
@@ -538,8 +514,7 @@ def test_grid_stressed_uses_configured_shadow_price_average_threshold() -> None:
         intertie_lmp=None,
     )
     assert (
-        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
-        is False
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on is False
     )
     configured = binary_sensor.OntarioGridStressedSensor(
         _make_coordinator(data, {CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: 5.0})
@@ -557,8 +532,7 @@ def test_grid_stressed_uses_configured_arbitrage_spread_threshold() -> None:
         intertie_lmp=_make_intertie_data([100.0, 110.0]),
     )
     assert (
-        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on
-        is False
+        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on is False
     )
     configured = binary_sensor.OntarioGridStressedSensor(
         _make_coordinator(data, {CONF_ARBITRAGE_SPREAD_THRESHOLD: 5.0})

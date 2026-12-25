@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Final
 
 import aiohttp
@@ -81,5 +81,5 @@ class IESOGlobalAdjustmentClient:
         return GlobalAdjustment(
             rate=rate,
             trade_month=trade_month,
-            last_updated=datetime.now(timezone.utc),
+            last_updated=datetime.now(UTC),
         )

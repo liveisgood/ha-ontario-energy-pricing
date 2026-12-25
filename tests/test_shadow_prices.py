@@ -7,7 +7,7 @@ import pytest
 
 logging.basicConfig(level=logging.DEBUG)
 
-from custom_components.ontario_energy_pricing.ieso_shadow_prices import (  # noqa: E402
+from custom_components.ontario_energy_pricing.ieso_shadow_prices import (
     IESOConstraintShadowPrice,
     IESOHourlyShadowPrice,
     IESOShadowPricesClient,

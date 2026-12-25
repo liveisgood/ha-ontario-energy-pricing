@@ -90,5 +90,5 @@ async def fetch_text(
         except Exception as err:
             if attempt >= attempts - 1 or not is_transient_error(err):
                 raise
-            await asyncio.sleep(backoff_base * (2 ** attempt))
+            await asyncio.sleep(backoff_base * (2**attempt))
     raise RuntimeError("unreachable")  # pragma: no cover
