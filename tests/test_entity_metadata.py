@@ -303,8 +303,8 @@ class TestSensorMetadata:
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
     def test_unit_and_state_class(self, spec: dict[str, Any]) -> None:
         entity = _instantiate(spec)
-        assert entity._attr_native_unit_of_measurement == spec["unit"]
-        assert entity.unit_of_measurement == spec["unit"]
+        assert getattr(entity, "_attr_native_unit_of_measurement", None) == spec["unit"]
+        assert entity.native_unit_of_measurement == spec["unit"]
         assert entity.state_class == SensorStateClass.MEASUREMENT
 
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
@@ -339,7 +339,7 @@ class TestSensorMetadata:
             if spec["key"] not in price_keys:
                 continue
             entity = _instantiate(spec)
-            assert entity.unit_of_measurement == PRICE_UNIT
+            assert entity.native_unit_of_measurement == PRICE_UNIT
             assert entity.device_class is None
             assert (
                 _entity_attr(entity, "suggested_display_precision")

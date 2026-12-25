@@ -193,7 +193,7 @@ class TestCurrentLMPSensor:
         """Test sensor keeps ¢/kWh unit without a MONETARY device class."""
         sensor = OntarioCurrentLMPSensor(mock_coordinator)
         assert sensor.device_class is None
-        assert sensor.unit_of_measurement == "¢/kWh"
+        assert sensor.native_unit_of_measurement == "¢/kWh"
 
     def test_sensor_attributes(self, mock_coordinator) -> None:
         """Test sensor includes required attributes."""
@@ -229,7 +229,7 @@ class TestHourAverageLMPSensor:
         """Test sensor has no device class (non-ISO composite unit)."""
         sensor = OntarioHourAverageLMPSensor(mock_coordinator)
         assert sensor.device_class is None
-        assert sensor.unit_of_measurement == "¢/kWh"
+        assert sensor.native_unit_of_measurement == "¢/kWh"
 
     def test_sensor_icon(self, mock_coordinator) -> None:
         """Test sensor has correct icon."""
@@ -346,7 +346,7 @@ class TestForecastTodaySensor:
         """Test forecast sensor keeps ¢/kWh unit without MONETARY device class."""
         sensor = OntarioForecastTodaySensor(mock_coordinator)
         assert sensor.device_class is None
-        assert sensor.unit_of_measurement == "¢/kWh"
+        assert sensor.native_unit_of_measurement == "¢/kWh"
         assert sensor._attr_icon == "mdi:weather-sunny"
 
     def test_sensor_unique_id(self, mock_coordinator) -> None:
@@ -383,7 +383,7 @@ class TestForecastTomorrowSensor:
         """Test forecast sensor keeps ¢/kWh unit without MONETARY device class."""
         sensor = OntarioForecastTomorrowSensor(mock_coordinator)
         assert sensor.device_class is None
-        assert sensor.unit_of_measurement == "¢/kWh"
+        assert sensor.native_unit_of_measurement == "¢/kWh"
         assert sensor._attr_icon == "mdi:weather-partly-cloudy"
 
     def test_sensor_unique_id(self, mock_coordinator) -> None:
@@ -411,7 +411,7 @@ class TestRenewablePercentageSensor:
     def test_sensor_metadata(self, mock_coordinator) -> None:
         """Test sensor unit, state class, precision, icon and unique id."""
         sensor = OntarioRenewablePercentageSensor(mock_coordinator)
-        assert sensor.unit_of_measurement == "%"
+        assert sensor.native_unit_of_measurement == "%"
         assert sensor.device_class is None
         assert sensor.state_class == SensorStateClass.MEASUREMENT
         assert sensor._attr_suggested_display_precision == 1
@@ -443,7 +443,7 @@ class TestCarbonIntensitySensor:
     def test_sensor_metadata(self, mock_coordinator) -> None:
         """Test sensor unit, state class, precision, icon and unique id."""
         sensor = OntarioCarbonIntensitySensor(mock_coordinator)
-        assert sensor.unit_of_measurement == "gCO2/kWh"
+        assert sensor.native_unit_of_measurement == "gCO2/kWh"
         assert sensor.device_class is None
         assert sensor.state_class == SensorStateClass.MEASUREMENT
         assert sensor._attr_suggested_display_precision == 1
@@ -471,7 +471,7 @@ class TestShadowPriceSensors:
         assert attrs["binding_constraint_count"] == 2
         assert attrs["binding_interval_count"] == 3
         assert attrs["constraint_count"] == 3
-        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor.native_unit_of_measurement == "$/MWh"
         assert sensor.state_class == SensorStateClass.MEASUREMENT
         assert sensor._attr_suggested_display_precision == 2
         assert sensor._attr_icon == "mdi:cash-multiple"
@@ -487,7 +487,7 @@ class TestShadowPriceSensors:
         attrs = sensor.extra_state_attributes
         assert attrs["interval_count"] == 9
         assert attrs["constraint_count"] == 3
-        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor.native_unit_of_measurement == "$/MWh"
         assert sensor._attr_suggested_display_precision == 2
         assert sensor._attr_icon == "mdi:chart-line-variant"
         assert sensor.unique_id == "ontario_energy_pricing_shadow_price_avg"
@@ -503,7 +503,7 @@ class TestShadowPriceSensors:
         assert attrs["binding_constraint_names"] == ["C1", "C2"]
         assert attrs["binding_interval_count"] == 3
         assert attrs["constraint_count"] == 3
-        assert sensor.unit_of_measurement is None
+        assert sensor.native_unit_of_measurement is None
         assert sensor._attr_suggested_display_precision == 0
         assert sensor._attr_icon == "mdi:transmission-tower"
         assert sensor.unique_id == "ontario_energy_pricing_binding_constraints"
@@ -553,7 +553,7 @@ class TestIntertieLMPSensor:
         assert attrs["intertie_lmp_spread"] == 18.0
         assert attrs["delivery_date"] == "2026-04-12"
         assert attrs["delivery_hour"] == 14
-        assert sensor.unit_of_measurement == "$/MWh"
+        assert sensor.native_unit_of_measurement == "$/MWh"
         assert sensor._attr_suggested_display_precision == 2
         assert sensor._attr_icon == "mdi:swap-horizontal"
         assert sensor.unique_id == "ontario_energy_pricing_intertie_lmp"
@@ -598,7 +598,7 @@ class TestTotalDemandSensor:
             "NORTHWEST": 400.0,
         }
         assert attrs["interval_timestamp"] == "2026-04-12T13:05:00+00:00"
-        assert sensor.unit_of_measurement == "MW"
+        assert sensor.native_unit_of_measurement == "MW"
         assert sensor.device_class == SensorDeviceClass.POWER
         assert sensor._attr_suggested_display_precision == 1
         assert sensor._attr_icon == "mdi:gauge"
@@ -634,7 +634,7 @@ class TestZonalDemandSensor:
         attrs = sensor.extra_state_attributes
         assert attrs["zone"] == "TORONTO"
         assert attrs["interval_timestamp"] == "2026-04-12T13:05:00+00:00"
-        assert sensor.unit_of_measurement == "MW"
+        assert sensor.native_unit_of_measurement == "MW"
         assert sensor.device_class == SensorDeviceClass.POWER
         assert sensor._attr_suggested_display_precision == 1
         assert sensor._attr_icon == "mdi:map-marker-radius"
@@ -684,7 +684,7 @@ class TestOutageSensors:
         assert attrs["total_outages"] == 4
         assert attrs["zone"] == "TORONTO"
         assert attrs["zone_outage_count"] == 2
-        assert sensor.unit_of_measurement is None
+        assert sensor.native_unit_of_measurement is None
         assert sensor._attr_suggested_display_precision == 0
         assert sensor._attr_icon == "mdi:power-plug-off"
         assert sensor.unique_id == "ontario_energy_pricing_outage_count"
@@ -701,7 +701,7 @@ class TestOutageSensors:
         assert attrs["zone"] == "TORONTO"
         assert attrs["zone_capacity_impact_mw"] == 120.0
         assert attrs["total_outages"] == 4
-        assert sensor.unit_of_measurement == "MW"
+        assert sensor.native_unit_of_measurement == "MW"
         assert sensor.device_class == SensorDeviceClass.POWER
         assert sensor._attr_suggested_display_precision == 1
         assert sensor._attr_icon == "mdi:flash"

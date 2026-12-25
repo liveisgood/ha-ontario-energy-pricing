@@ -9,6 +9,11 @@ pytest-homeassistant-custom-component>=0.13.0
 # Home Assistant (for local testing if available)
 homeassistant>=2024.1.0
 
+# pycares 4.9+ starts a background channel-shutdown thread that the
+# pytest-homeassistant-custom-component thread cleanup check reports as a
+# leak during config-entry setup. Keep the pre-4.9 behavior for tests.
+pycares>=4.0.0,<4.9
+
 # HTTP client (same as main integration)
 aiohttp>=3.9.0
 
