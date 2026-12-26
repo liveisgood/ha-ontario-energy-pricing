@@ -3,7 +3,6 @@
 	"name": "Ontario Energy Pricing",
 	"codeowners": ["@dmalloc"],
 	"config_flow": true,
-	"diagnostics": true,
 	"dependencies": [],
 	"documentation": "https://github.com/liveisgood/ha-ontario-energy-pricing",
 	"integration_type": "service",
