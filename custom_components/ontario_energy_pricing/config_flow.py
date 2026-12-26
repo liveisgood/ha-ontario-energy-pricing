@@ -25,6 +25,7 @@ from .const import (
     THRESHOLD_BOUNDS,
     THRESHOLD_DEFAULTS,
     resolve_thresholds,
+    resolve_window_hours,
 )
 
 STEP_USER_DATA_SCHEMA: Final = vol.Schema(
@@ -249,7 +250,7 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
             )
 
         window_list = "\n".join(
-            f"  - {w['name']}: {w[CONF_WINDOW_HOURS]} cheapest hours"
+            f"  - {w['name']}: {resolve_window_hours(w)} cheapest hours"
             for w in self._windows
         )
         return (
@@ -267,7 +268,7 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             window_name = user_input.get("name", "").strip()
-            window_hours = user_input.get(CONF_WINDOW_HOURS, DEFAULT_WINDOW_HOURS)
+            window_hours = resolve_window_hours(user_input)
 
             if not window_name:
                 errors["name"] = "name_required"
@@ -477,7 +478,7 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         # Build description showing existing windows
         if self._windows:
             window_list = "\n".join(
-                f"  - {w['name']}: {w[CONF_WINDOW_HOURS]} cheapest hours"
+                f"  - {w['name']}: {resolve_window_hours(w)} cheapest hours"
                 for w in self._windows
             )
             desc = (
@@ -532,7 +533,7 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             window_name = user_input.get("name", "").strip()
-            window_hours = user_input.get(CONF_WINDOW_HOURS, DEFAULT_WINDOW_HOURS)
+            window_hours = resolve_window_hours(user_input)
 
             # Validate name is not empty and not a duplicate
             if not window_name:

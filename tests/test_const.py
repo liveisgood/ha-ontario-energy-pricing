@@ -375,3 +375,31 @@ def test_unknown_location_warning_does_not_log_raw_location(caplog):
         message = record.getMessage()
         assert sensitive_location not in message, f"raw location leaked: {message}"
         assert "zanzibar" not in message.lower(), f"raw location leaked: {message}"
+
+
+def test_dead_url_constants_are_removed():
+    """P2-03 cleanup: the dead IESO URL constants must not resurface."""
+    for name in ("IESO_LMP_URL", "IESO_GA_URL"):
+        assert name not in namespace, f"{name} resurfaced in const.py"
+
+
+def test_resolve_window_hours_defaults_to_default_window_hours():
+    """P2-04: the shared resolver defaults window_hours to DEFAULT_WINDOW_HOURS."""
+    resolve_window_hours = namespace["resolve_window_hours"]
+    assert namespace["DEFAULT_WINDOW_HOURS"] == 3
+    # Missing windows and missing keys fall back to the default.
+    assert resolve_window_hours({"name": "Evening"}) == 3
+    assert resolve_window_hours({}) == 3
+    assert resolve_window_hours(None) == 3
+    # Non-numeric, boolean and out-of-range stored values fall back too.
+    assert resolve_window_hours({"window_hours": True}) == 3
+    assert resolve_window_hours({"window_hours": "not-a-number"}) == 3
+    assert resolve_window_hours({"window_hours": 0}) == 3
+    assert resolve_window_hours({"window_hours": 99}) == 3
+
+
+def test_resolve_window_hours_uses_configured_value():
+    """Configured window hours pass through unchanged; numeric strings coerce."""
+    resolve_window_hours = namespace["resolve_window_hours"]
+    assert resolve_window_hours({"name": "Evening", "window_hours": 8}) == 8
+    assert resolve_window_hours({"window_hours": "6"}) == 6
