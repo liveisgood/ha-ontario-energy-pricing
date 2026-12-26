@@ -59,6 +59,13 @@ async def async_setup_entry(
             OntarioForecastTomorrowSensor(coordinator),
             OntarioRenewablePercentageSensor(coordinator),
             OntarioCarbonIntensitySensor(coordinator),
+            OntarioNuclearGenerationSensor(coordinator),
+            OntarioHydroGenerationSensor(coordinator),
+            OntarioWindGenerationSensor(coordinator),
+            OntarioSolarGenerationSensor(coordinator),
+            OntarioGasGenerationSensor(coordinator),
+            OntarioBiofuelGenerationSensor(coordinator),
+            OntarioOtherGenerationSensor(coordinator),
             OntarioShadowPriceMaxSensor(coordinator),
             OntarioShadowPriceAvgSensor(coordinator),
             OntarioBindingConstraintsSensor(coordinator),
@@ -481,6 +488,123 @@ class OntarioCarbonIntensitySensor(OntarioGridDataSensor):
         }
         attributes.update(self._feed_age_attributes("gen_output"))
         return attributes
+
+
+class OntarioFuelGenerationSensor(OntarioGridDataSensor):
+    """Base for a per-fuel generation output sensor.
+
+    The state is the fuel's output in MW. The share of total generation is
+    an attribute because the feed reports each fuel independently and a
+    zero total must not divide by zero.
+    """
+
+    _fuel_attr: str = ""  # FuelMixData field name, e.g. "nuclear_mw"
+
+    _attr_native_unit_of_measurement = "MW"
+    _attr_suggested_display_precision = 1
+
+    @property
+    def native_value(self) -> float | None:
+        """Return this fuel's generation output in MW."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return None
+        return round(getattr(data.fuel_mix, self._fuel_attr), 1)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return this fuel's share of total generation and mix context."""
+        data = self.coordinator.data
+        if not data or data.fuel_mix is None:
+            return {}
+        fuel_mix = data.fuel_mix
+        mw = getattr(fuel_mix, self._fuel_attr)
+        total = fuel_mix.total_mw
+        share = round(mw / total * 100, 1) if total > 0 else None
+        attributes = {
+            "share_percent": share,
+            "total_mw": round(total, 1),
+            "timestamp": fuel_mix.timestamp.isoformat(),
+        }
+        attributes.update(self._feed_age_attributes("gen_output"))
+        return attributes
+
+
+class OntarioNuclearGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for nuclear generation output in MW."""
+
+    _fuel_attr = "nuclear_mw"
+    _attr_icon = "mdi:atom"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the nuclear generation sensor."""
+        super().__init__(coordinator, "nuclear_generation")
+
+
+class OntarioHydroGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for hydro generation output in MW."""
+
+    _fuel_attr = "hydro_mw"
+    _attr_icon = "mdi:water"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the hydro generation sensor."""
+        super().__init__(coordinator, "hydro_generation")
+
+
+class OntarioWindGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for wind generation output in MW."""
+
+    _fuel_attr = "wind_mw"
+    _attr_icon = "mdi:wind"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the wind generation sensor."""
+        super().__init__(coordinator, "wind_generation")
+
+
+class OntarioSolarGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for solar generation output in MW."""
+
+    _fuel_attr = "solar_mw"
+    _attr_icon = "mdi:solar-power"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the solar generation sensor."""
+        super().__init__(coordinator, "solar_generation")
+
+
+class OntarioGasGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for gas generation output in MW."""
+
+    _fuel_attr = "gas_mw"
+    _attr_icon = "mdi:fire"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the gas generation sensor."""
+        super().__init__(coordinator, "gas_generation")
+
+
+class OntarioBiofuelGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for biofuel generation output in MW."""
+
+    _fuel_attr = "biofuel_mw"
+    _attr_icon = "mdi:sprout"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the biofuel generation sensor."""
+        super().__init__(coordinator, "biofuel_generation")
+
+
+class OntarioOtherGenerationSensor(OntarioFuelGenerationSensor):
+    """Sensor for other generation output in MW."""
+
+    _fuel_attr = "other_mw"
+    _attr_icon = "mdi:flash"
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the other generation sensor."""
+        super().__init__(coordinator, "other_generation")
 
 
 class OntarioShadowPriceMaxSensor(OntarioGridDataSensor):

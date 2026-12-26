@@ -93,6 +93,7 @@ These sensors expose the supplementary IESO feeds that also drive the advisory b
 | --- | --- | --- |
 | `sensor.renewable_percentage` | Renewable Percentage | Zero-carbon share of current generator output in %. Attributes: `renewable_mw`, `total_mw`, `gas_mw`, `timestamp`. |
 | `sensor.carbon_intensity` | Carbon Intensity | Estimated grid carbon intensity from the fuel mix in gCO2/kWh. Attributes: `gas_mw`, `total_mw`, `timestamp`. |
+| `sensor.<fuel>_generation` | Nuclear, Hydro, Wind, Solar, Gas, Biofuel, Other Generation | Current generation output for one fuel type in MW (`<fuel>` is one of nuclear, hydro, wind, solar, gas, biofuel, other). Attributes: `share_percent`, `total_mw`, `timestamp`. |
 | `sensor.shadow_price_max` | Shadow Price Max | Highest constraint shadow price across constraints and intervals in $/MWh. Attributes: `constraint_count`, `binding_constraint_count`, `binding_interval_count`. |
 | `sensor.shadow_price_avg` | Shadow Price Avg | Mean constraint shadow price across constraints and intervals in $/MWh. Attributes: `interval_count`, `constraint_count`. |
 | `sensor.binding_constraints` | Binding Constraints | Number of distinct constraints with a positive shadow price. Attributes: `binding_constraint_names`, `binding_interval_count`, `constraint_count`. |
@@ -179,7 +180,7 @@ All data comes from public IESO report files. There is no reserve feed and no st
 | Global Adjustment | Monthly Global Adjustment | Changes monthly |
 | Predispatch | Today's forecast and cheapest-hours windows | Updated hourly |
 | Day-ahead | Tomorrow's forecast | Updated hourly |
-| Generator output | Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
+| Generator output | Per-fuel generation (MW), Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
 | Shadow prices | Shadow Price Max, Shadow Price Avg, Binding Constraints, congestion, and grid stress | Polled with the coordinator |
 | Transmission outages | Outage Count, transmission outage risk, and grid stress | Polled with the coordinator |
 | Transmission limits | Transmission outage risk | Polled with the coordinator |

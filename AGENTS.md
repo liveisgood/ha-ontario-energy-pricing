@@ -51,7 +51,7 @@ Mypy is not wired into CI. `mypy.ini` was removed after a one-off local run with
 
 ## Product constraints
 
-- There is no reserve feed and no standalone fuel-mix entity. The generator-output (fuel-mix) feed is exposed through the renewable-share (`sensor.renewable_percentage`) and carbon-intensity (`sensor.carbon_intensity`) grid-condition sensors. Shadow prices, intertie prices, demand, and outage data are also exposed as standalone grid-condition sensors and feed the advisory binary sensors.
+- There is no reserve feed. The generator-output (fuel-mix) feed is exposed through per-fuel generation sensors (`sensor.<fuel>_generation` for nuclear, hydro, wind, solar, gas, biofuel, and other: MW state with a `share_percent` attribute), the renewable-share (`sensor.renewable_percentage`) and carbon-intensity (`sensor.carbon_intensity`) grid-condition sensors. Shadow prices, intertie prices, demand, and outage data are also exposed as standalone grid-condition sensors and feed the advisory binary sensors.
 - The advisory binary-sensor thresholds are configurable through the options flow. `const.py` `THRESHOLD_DEFAULTS` and `THRESHOLD_BOUNDS` are the source of truth: every option needs a label in both `strings.json` and `translations/en.json` and is checked by `tests/test_translations.py`.
 - There is no dedicated price-threshold binary sensor; users combine `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger.
 - The integration is a single config entry. One location maps to one IESO zone.

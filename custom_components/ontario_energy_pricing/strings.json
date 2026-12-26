@@ -183,6 +183,27 @@
       "carbon_intensity": {
         "name": "Carbon Intensity"
       },
+      "nuclear_generation": {
+        "name": "Nuclear Generation"
+      },
+      "hydro_generation": {
+        "name": "Hydro Generation"
+      },
+      "wind_generation": {
+        "name": "Wind Generation"
+      },
+      "solar_generation": {
+        "name": "Solar Generation"
+      },
+      "gas_generation": {
+        "name": "Gas Generation"
+      },
+      "biofuel_generation": {
+        "name": "Biofuel Generation"
+      },
+      "other_generation": {
+        "name": "Other Generation"
+      },
       "shadow_price_max": {
         "name": "Shadow Price Max"
       },
