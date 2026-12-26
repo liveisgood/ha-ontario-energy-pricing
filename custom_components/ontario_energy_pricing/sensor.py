@@ -65,7 +65,6 @@ async def async_setup_entry(
             OntarioTotalDemandSensor(coordinator),
             OntarioZonalDemandSensor(coordinator),
             OntarioOutageCountSensor(coordinator),
-            OntarioOutageCapacityImpactSensor(coordinator),
         ]
         LOGGER.debug(
             "[SENSOR] Created %d entities: %s",
@@ -750,45 +749,6 @@ class OntarioOutageCountSensor(OntarioGridDataSensor):
             "total_outages": len(outages.outages),
             "zone": zone,
             "zone_outage_count": len(outages.get_outages_by_zone(zone)),
-        }
-        attributes.update(self._feed_age_attributes("tx_outages"))
-        return attributes
-
-
-class OntarioOutageCapacityImpactSensor(OntarioGridDataSensor):
-    """Sensor for total transmission outage capacity impact."""
-
-    _attr_icon = "mdi:flash"
-    _attr_native_unit_of_measurement = "MW"
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_suggested_display_precision = 1
-
-    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
-        """Initialize the outage capacity impact sensor."""
-        super().__init__(coordinator, "outage_capacity_impact")
-
-    @property
-    def native_value(self) -> float | None:
-        """Return total outage capacity impact in MW."""
-        data = self.coordinator.data
-        if not data or data.tx_outages is None:
-            return None
-        return round(data.tx_outages.get_total_capacity_impact(), 1)
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any]:
-        """Return the configured zone's capacity impact and total outages."""
-        data = self.coordinator.data
-        if not data or data.tx_outages is None:
-            return {}
-        outages = data.tx_outages
-        zone = self.coordinator.zone
-        attributes = {
-            "zone": zone,
-            "zone_capacity_impact_mw": round(
-                outages.get_total_capacity_impact(zone), 1
-            ),
-            "total_outages": len(outages.outages),
         }
         attributes.update(self._feed_age_attributes("tx_outages"))
         return attributes

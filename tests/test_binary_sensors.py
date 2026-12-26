@@ -12,7 +12,6 @@ from custom_components.ontario_energy_pricing.const import (
     CONF_BINDING_CONSTRAINTS_THRESHOLD,
     CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
     CONF_DEMAND_HISTORY_SIZE,
-    CONF_OUTAGE_CAPACITY_THRESHOLD,
     CONF_OUTAGE_COUNT_THRESHOLD,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
@@ -94,8 +93,8 @@ def _make_intertie_data(prices: list[float]) -> IESOIntertieLMPData:
     )
 
 
-def _make_outages(capacity_mw: float, count: int = 1) -> IESOTxOutagesData:
-    """Build tx outage data with count active outages of equal capacity."""
+def _make_outages(count: int = 1) -> IESOTxOutagesData:
+    """Build tx outage data with count active outages."""
     return IESOTxOutagesData(
         delivery_date="2026-01-15",
         created_at=datetime(2026, 1, 15),
@@ -110,7 +109,6 @@ def _make_outages(capacity_mw: float, count: int = 1) -> IESOTxOutagesData:
                 end_time="",
                 status="IMPL",
                 reason="",
-                capacity_mw=capacity_mw,
             )
             for i in range(count)
         ],
@@ -506,22 +504,31 @@ def test_rolling_price_history_in_coordinator() -> None:
     assert "maxlen=27" in code, "Should have 27-interval history (~2 hours)"
 
 
-def test_grid_stressed_uses_configured_outage_capacity_threshold() -> None:
-    """Configured outage capacity threshold controls the grid-stress signal."""
+def test_grid_stressed_has_no_fake_outage_capacity_signal() -> None:
+    """The dead capacity signal is gone; outage attributes stay genuine."""
+    with open(
+        "custom_components/ontario_energy_pricing/binary_sensor.py",
+        "r",
+    ) as f:
+        code = f.read()
+    assert "get_total_capacity_impact" not in code
+    assert "tx_outage_total_capacity_mw" not in code
+    assert "CONF_OUTAGE_CAPACITY_THRESHOLD" not in code
+
     data = SimpleNamespace(
         current_lmp_kwh=1.0,
         fuel_mix=None,
-        tx_outages=_make_outages(600.0),
+        tx_outages=_make_outages(count=2),
         shadow_prices=None,
         intertie_lmp=None,
     )
-    assert (
-        binary_sensor.OntarioGridStressedSensor(_make_coordinator(data)).is_on is True
-    )
-    configured = binary_sensor.OntarioGridStressedSensor(
-        _make_coordinator(data, {CONF_OUTAGE_CAPACITY_THRESHOLD: 700.0})
-    )
-    assert configured.is_on is False
+    sensor = binary_sensor.OntarioGridStressedSensor(_make_coordinator(data))
+    assert sensor.is_on is False
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    assert "tx_outage_total_capacity_mw" not in attrs
+    assert attrs["tx_outage_active_count"] == 2
+    assert attrs["tx_outage_total_count"] == 2
 
 
 def test_grid_stressed_uses_configured_outage_count_threshold() -> None:
@@ -529,7 +536,7 @@ def test_grid_stressed_uses_configured_outage_count_threshold() -> None:
     data = SimpleNamespace(
         current_lmp_kwh=1.0,
         fuel_mix=None,
-        tx_outages=_make_outages(1.0, count=6),
+        tx_outages=_make_outages(count=6),
         shadow_prices=None,
         intertie_lmp=None,
     )

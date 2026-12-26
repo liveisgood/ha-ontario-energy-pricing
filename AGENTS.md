@@ -38,7 +38,7 @@ The old minimal Home Assistant stub outside the repository is no longer sufficie
 
 - The sensor metadata matrix in `tests/test_entity_metadata.py` must be updated whenever sensor or binary sensor metadata changes.
 - Price sensors use `¢/kWh` with the measurement state class and no device class.
-- Grid-condition sensors subclass `OntarioGridDataSensor` rather than the price base class and declare their own unit, display precision, icon, and optional device class. Only the MW demand and outage-capacity sensors use `SensorDeviceClass.POWER`.
+- Grid-condition sensors subclass `OntarioGridDataSensor` rather than the price base class and declare their own unit, display precision, icon, and optional device class. Only the MW demand sensors use `SensorDeviceClass.POWER`.
 - Binary sensors use `BinarySensorDeviceClass.PROBLEM` only for genuine problem alerts.
 - Binary sensors currently override `name` with literal English text to keep entity IDs stable. Do not remove those overrides casually; it needs an entity registry migration first, and `quality_scale.yaml` records this as an open item.
 - Sensor unique IDs use their `translation_key`. Cheapest-hours binary sensors include the configured window name in their unique ID.

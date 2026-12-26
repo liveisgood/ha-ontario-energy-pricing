@@ -37,7 +37,6 @@ EXPECTED_SENSOR_KEYS = {
     "total_demand",
     "zonal_demand",
     "outage_count",
-    "outage_capacity_impact",
 }
 
 EXPECTED_BINARY_SENSOR_KEYS = {

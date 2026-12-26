@@ -11,7 +11,7 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 - Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh, plus a CAD/kWh total-rate sibling for the Home Assistant Energy Dashboard
 - A location-to-IESO-zone mapping for cities across Ontario
 - Today's predispatch price forecast and tomorrow's day-ahead forecast
-- Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, outage count, and outage capacity impact
+- Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, and outage count
 - Binary sensors that switch on during the next-N cheapest hours across today's and tomorrow's forecasts
 - Advisory binary sensors for negative prices, grid stress, transmission outages, congestion, intertie spreads, and unusual demand
 - Configurable advisory thresholds for the grid-stress, congestion, intertie-arbitrage, and demand-anomaly signals
@@ -55,7 +55,7 @@ The **Configure** flow also exposes the thresholds behind the advisory binary se
 
 | Option | Default | Range | Affects |
 | --- | --- | --- | --- |
-| Outage Capacity Threshold | 500 MW | 0-10000 MW | Grid Stressed |
+| Outage Capacity Threshold | 500 MW | 0-10000 MW | None (legacy option; the IESO outage feed carries no MW capacity) |
 | Outage Count Threshold | 5 | 0-100 | Grid Stressed |
 | Average Shadow Price Threshold | 10 $/MWh | 0-1000 $/MWh | Grid Stressed, Congestion Pricing |
 | Maximum Shadow Price Threshold | 20 $/MWh | 0-1000 $/MWh | Congestion Pricing |
@@ -101,9 +101,8 @@ These sensors expose the supplementary IESO feeds that also drive the advisory b
 | `sensor.total_demand` | Total Demand | Total Ontario demand summed across IESO zones in MW. Attributes: `zone_count`, `demand_by_zone`, `interval_timestamp`. |
 | `sensor.zonal_demand` | Zonal Demand | Latest demand for the configured zone in MW. Attributes: `zone`, `interval_timestamp`; falls back to `available_zones` when the zone is missing from the feed. |
 | `sensor.outage_count` | Outage Count | Number of active IESO transmission outages. Attributes: `total_outages`, `zone`, `zone_outage_count`. |
-| `sensor.outage_capacity_impact` | Outage Capacity Impact | Total transmission outage capacity impact in MW. Attributes: `zone`, `zone_capacity_impact_mw`, `total_outages`. |
 
-The grid-condition sensors declare their own units and display precision: %, gCO2/kWh, $/MWh, MW, or a unitless count. `total_demand`, `zonal_demand`, and `outage_capacity_impact` use the `power` device class; the other grid-condition sensors have no device class.
+The grid-condition sensors declare their own units and display precision: %, gCO2/kWh, $/MWh, MW, or a unitless count. `total_demand` and `zonal_demand` use the `power` device class; the other grid-condition sensors have no device class.
 
 ## Binary sensors
 
@@ -111,7 +110,7 @@ The grid-condition sensors declare their own units and display precision: %, gCO
 | --- | --- | --- |
 | `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured next-N cheapest upcoming hours across today's predispatch and tomorrow's day-ahead forecasts, skipping hours that have already elapsed. |
 | `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
-| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-capacity, outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
+| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
 | `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
 | `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices exceed the configured average or maximum threshold, or binding constraints exceed their configured threshold. |
 | `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the configured arbitrage spread threshold. |
@@ -183,7 +182,7 @@ All data comes from public IESO report files. There is no reserve feed. Fuel mix
 | Day-ahead | Tomorrow's forecast | Updated hourly |
 | Generator output | Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
 | Shadow prices | Shadow Price Max, Shadow Price Avg, Binding Constraints, congestion, and grid stress | Polled with the coordinator |
-| Transmission outages | Outage Count, Outage Capacity Impact, transmission outage risk, and grid stress | Polled with the coordinator |
+| Transmission outages | Outage Count, transmission outage risk, and grid stress | Polled with the coordinator |
 | Transmission limits | Transmission outage risk | Polled with the coordinator |
 | Intertie LMP | Intertie LMP, intertie arbitrage, and grid stress | Polled with the coordinator |
 | Zonal demand | Total Demand, Zonal Demand, and demand anomaly | Polled with the coordinator |

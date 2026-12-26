@@ -28,7 +28,6 @@ from .const import (
     CONF_CHEAPEST_WINDOWS,
     CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
     CONF_DEMAND_HISTORY_SIZE,
-    CONF_OUTAGE_CAPACITY_THRESHOLD,
     CONF_OUTAGE_COUNT_THRESHOLD,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
@@ -363,7 +362,6 @@ class OntarioGridStressedSensor(
     - Low renewables (<20%) = less zero-carbon competition for gas
     - Price trending up vs recent history (rolling percentile)
     - High carbon intensity (>300 gCO2/kWh = gas-heavy grid)
-    - High outage capacity impact (>500 MW)
     - High shadow prices (>10 $/MWh average)
     - High demand anomaly (>20% above recent median)
     - High intertie spread (>15 $/MWh max spread)
@@ -417,22 +415,14 @@ class OntarioGridStressedSensor(
         # Signal 4: Price trending up vs recent history (coordinator rolling avg)
         price_trending_up = self._is_price_trending_up(data)
 
-        # Signal 5: High outage capacity impact (configured threshold)
-        outage_capacity_high = False
-        if data.tx_outages:
-            total_capacity = data.tx_outages.get_total_capacity_impact()
-            outage_capacity_high = total_capacity > _threshold(
-                self.coordinator, CONF_OUTAGE_CAPACITY_THRESHOLD
-            )
-
-        # Signal 6: High outage count (configured threshold)
+        # Signal 5: High outage count (configured threshold)
         outage_count_high = False
         if data.tx_outages:
             outage_count_high = len(data.tx_outages.get_active_outages()) > _threshold(
                 self.coordinator, CONF_OUTAGE_COUNT_THRESHOLD
             )
 
-        # Signal 7: High shadow prices (configured average threshold)
+        # Signal 6: High shadow prices (configured average threshold)
         shadow_price_high = False
         if data.shadow_prices:
             avg_shadow_price = _shadow_price_summary(data.shadow_prices)["avg_price"]
@@ -440,7 +430,7 @@ class OntarioGridStressedSensor(
                 self.coordinator, CONF_SHADOW_PRICE_AVERAGE_THRESHOLD
             )
 
-        # Signal 8: High intertie spread (configured threshold)
+        # Signal 7: High intertie spread (configured threshold)
         intertie_spread_high = False
         intertie_spread = 0.0
         if data.intertie_lmp:
@@ -460,12 +450,7 @@ class OntarioGridStressedSensor(
         original_condition = (gas_dominant or carbon_high) and (
             renewable_low or price_trending_up
         )
-        new_condition = (
-            outage_capacity_high
-            or outage_count_high
-            or shadow_price_high
-            or intertie_spread_high
-        )
+        new_condition = outage_count_high or shadow_price_high or intertie_spread_high
 
         is_stressed = original_condition or new_condition
 
@@ -473,7 +458,7 @@ class OntarioGridStressedSensor(
         LOGGER.debug(
             "Grid stressed check: price=%.2fc gas=%.0fMW (%.1f%%) dominant=%s "
             "renewable=%.1f%% low=%s carbon=%.0f high=%s trending=%s "
-            "outage_cap=%.1fMW high=%s shadow_price_high=%s "
+            "shadow_price_high=%s "
             "intertie_spread=%.2f high=%s -> stressed=%s",
             data.current_lmp_kwh if data else 0,
             data.fuel_mix.gas_mw if data.fuel_mix else 0,
@@ -486,8 +471,6 @@ class OntarioGridStressedSensor(
             data.fuel_mix.carbon_intensity_gco2_per_kwh if data.fuel_mix else 0,
             carbon_high,
             price_trending_up,
-            data.tx_outages.get_total_capacity_impact() if data.tx_outages else 0,
-            outage_capacity_high,
             shadow_price_high,
             intertie_spread,
             intertie_spread_high,
@@ -552,9 +535,6 @@ class OntarioGridStressedSensor(
         if data.tx_outages:
             attrs.update(
                 {
-                    "tx_outage_total_capacity_mw": round(
-                        data.tx_outages.get_total_capacity_impact(), 1
-                    ),
                     "tx_outage_active_count": len(data.tx_outages.get_active_outages()),
                     "tx_outage_total_count": len(data.tx_outages.outages),
                 }

@@ -34,7 +34,6 @@ class IESOTxOutage:
     end_time: str
     status: str
     reason: str
-    capacity_mw: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,14 +57,6 @@ class IESOTxOutagesData:
         return [
             o for o in self.outages if o.status in ("IMPL", "ACTIVE", "IN_PROGRESS")
         ]
-
-    def get_total_capacity_impact(self, zone: str | None = None) -> float:
-        """Get total capacity impact in MW, optionally filtered by zone."""
-        if zone:
-            outages = [o for o in self.outages if o.zone.upper() == zone.upper()]
-        else:
-            outages = self.outages
-        return sum(o.capacity_mw for o in outages)
 
 
 class IESOTxOutagesClient:
@@ -192,7 +183,6 @@ class IESOTxOutagesClient:
                     end_time=end_time,
                     status=status_elem.text.strip(),
                     reason=reason,
-                    capacity_mw=0.0,  # IESO feed doesn't include MW capacity directly
                 )
             )
 

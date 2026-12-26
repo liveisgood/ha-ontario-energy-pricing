@@ -193,15 +193,6 @@ SENSOR_SPECS = [
         "device_class": None,
         "precision": 0,
     },
-    {
-        "key": "outage_capacity_impact",
-        "cls": sensor.OntarioOutageCapacityImpactSensor,
-        "icon": "mdi:flash",
-        "unique_id": f"{DOMAIN}_outage_capacity_impact",
-        "unit": POWER_UNIT,
-        "device_class": SensorDeviceClass.POWER,
-        "precision": 1,
-    },
 ]
 
 # Device-class decisions: PROBLEM only where ON signals a problem/alert;
@@ -320,7 +311,7 @@ class TestSensorMetadata:
     def test_device_class(self, spec: dict[str, Any]) -> None:
         # ¢/kWh is not an ISO 4217 currency, and composite units such as
         # "$/MWh" or "gCO2/kWh" have no device class; only the MW demand and
-        # outage-capacity sensors declare SensorDeviceClass.POWER.
+        # MW zonal-demand sensors declare SensorDeviceClass.POWER.
         entity = _instantiate(spec)
         assert entity.device_class == spec["device_class"]
         assert getattr(entity, "_attr_device_class", None) == spec["device_class"]

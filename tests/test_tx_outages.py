@@ -138,13 +138,13 @@ def test_active_outages():
         assert o.status in ("IMPL", "ACTIVE", "IN_PROGRESS")
 
 
-def test_total_capacity_impact():
+def test_capacity_impact_is_not_exposed():
+    """The IESO feed carries no MW capacity, so no capacity API exists."""
     client = IESOTxOutagesClient(MagicMock())
     data = client._parse_xml(SAMPLE_XML)
 
-    # Real IESO feed doesn't provide MW capacity, so it's always 0.0
-    total_capacity = data.get_total_capacity_impact()
-    assert total_capacity == 0.0
+    assert not hasattr(data, "get_total_capacity_impact")
+    assert all(not hasattr(o, "capacity_mw") for o in data.outages)
 
 
 def test_empty_outages():
@@ -153,7 +153,6 @@ def test_empty_outages():
 
     assert len(data.outages) == 0
     assert data.get_active_outages() == []
-    assert data.get_total_capacity_impact() == 0
     print("✅ test_empty_outages passed")
 
 
@@ -161,6 +160,6 @@ if __name__ == "__main__":
     test_parse_tx_outages_xml()
     test_outages_by_zone()
     test_active_outages()
-    test_total_capacity_impact()
+    test_capacity_impact_is_not_exposed()
     test_empty_outages()
     print("\n🎉 All TxOutages tests passed!")
