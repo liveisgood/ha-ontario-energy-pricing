@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
@@ -643,3 +644,52 @@ async def test_feed_cadences_cover_every_polled_feed(mock_hass) -> None:
     assert expected <= set(FEED_UPDATE_CADENCES)
     for feed in expected:
         assert coord._feed_due(feed, 1_000_000.0), f"{feed} must be due initially"
+
+
+def test_feed_due_unrecorded_is_boot_time_independent(mock_hass) -> None:
+    """Unrecorded feeds are due even when monotonic time is tiny.
+
+    ``time.monotonic()`` counts from boot on Linux, so on a freshly started
+    host it is far below every feed cadence. The old ``0.0`` baseline treated
+    that as "inside the cadence window" and broke the very first update.
+    """
+    coord = _make_coordinator(
+        mock_hass, _mock_lmp(_basic_data()), _mock_ga(0.06, "2026-04")
+    )
+    assert coord._feed_due("lmp", 30.0) is True
+    coord._record_fetch("lmp", 30.0)
+    assert coord._feed_due("lmp", 30.0 + UPDATE_INTERVAL_LMP - 1) is False
+    assert coord._feed_due("lmp", 30.0 + UPDATE_INTERVAL_LMP) is True
+
+
+@pytest.mark.asyncio
+async def test_first_update_fetches_at_low_monotonic_time(
+    mock_hass, sample_coordinator_data, monkeypatch
+) -> None:
+    """A freshly booted host (small time.monotonic) still fetches on update 1.
+
+    Regression for the CI failure: on a runner that just started, monotonic()
+    is tens of seconds - below every cadence - and the old baseline made the
+    coordinator believe no feed was due, crashing on the missing snapshot.
+    """
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    # coordinator.py reads time.monotonic() only; patch the module binding.
+    monkeypatch.setattr(
+        "custom_components.ontario_energy_pricing.coordinator.time",
+        SimpleNamespace(monotonic=lambda: 30.0),
+    )
+
+    result = await coord._async_update_data()
+
+    assert coord._lmp_client.async_get_current_lmp.await_count == 1
+    assert result.current_lmp_kwh == sample_coordinator_data.current_lmp_kwh
+    assert "lmp" in coord._feed_fetched_at
+    # Feeds that returned None are still cadence-stamped (not re-hit).
+    assert "tx_outages" in coord._feed_fetched_at

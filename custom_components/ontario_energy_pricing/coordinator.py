@@ -242,8 +242,15 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         return float(FEED_UPDATE_CADENCES.get(feed, 0))
 
     def _feed_due(self, feed: str, now: float) -> bool:
-        """Return True when *feed*'s cadence has elapsed since last fetch."""
-        return (now - self._feed_fetched_at.get(feed, 0.0)) >= self._feed_cadence(feed)
+        """Return True when *feed* is due: never fetched, or cadence elapsed."""
+        fetched = self._feed_fetched_at.get(feed)
+        if fetched is None:
+            # Never fetched: due regardless of host uptime. time.monotonic()
+            # counts from boot on Linux and is small on a freshly started
+            # host; a 0.0 baseline would place every feed inside its
+            # cadence window and break the very first update.
+            return True
+        return (now - fetched) >= self._feed_cadence(feed)
 
     def _record_fetch(self, feed: str, now: float) -> None:
         """Record *feed* as completed at monotonic time *now*."""
