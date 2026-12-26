@@ -76,7 +76,7 @@ Sensor entity IDs below are the IDs you get on a fresh install. Older installs c
 | `sensor.global_adjustment` | Global Adjustment | Current trade-month Global Adjustment in ¢/kWh. Attribute: `trade_month`. |
 | `sensor.total_rate` | Total Rate | LMP + Global Adjustment + admin fee in ¢/kWh. Attributes: `lmp_rate`, `ga_rate`, `admin_fee`. |
 | `sensor.total_rate_cad_kwh` | Total Rate (CAD/kWh) | The same total rate in CAD/kWh (`total_rate` divided by 100), for the Home Assistant Energy Dashboard. |
-| `sensor.forecast_today` | Forecast Today | Average predispatch price for today in ¢/kWh. Attributes include minimum and maximum price hours, and the cheapest 4, 8, and 16 hours. |
+| `sensor.forecast_today` | Forecast Today | Average predispatch price for today in ¢/kWh. Attributes include minimum and maximum price hours, the cheapest 4, 8, and 16 hours, and the per-hour prices in `hourly_prices`. |
 | `sensor.forecast_tomorrow` | Forecast Tomorrow | Average day-ahead price for tomorrow in ¢/kWh. Attributes follow the same shape as today's forecast. |
 
 All price sensors use the measurement state class and deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency. The ¢/kWh sensors use two decimal places; the CAD/kWh sibling uses four decimal places to keep cent-level resolution (0.0001 CAD/kWh = 0.01 ¢/kWh).
