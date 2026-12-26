@@ -109,7 +109,7 @@ The grid-condition sensors declare their own units and display precision: %, gCO
 | --- | --- | --- |
 | `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured next-N cheapest upcoming hours across today's predispatch and tomorrow's day-ahead forecasts, skipping hours that have already elapsed. |
 | `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
-| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
+| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of renewable share, carbon intensity, price-trend, or configured outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
 | `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
 | `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices exceed the configured average or maximum threshold, or binding constraints exceed their configured threshold. |
 | `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the configured arbitrage spread threshold. |
@@ -171,7 +171,7 @@ Pick a threshold that makes sense for your bill. The total rate is based on whol
 
 ## Data sources and refresh
 
-All data comes from public IESO report files. There is no reserve feed. Fuel mix, carbon intensity, shadow prices, intertie prices, demand, and outage data feed both the standalone grid-condition sensors and the advisory binary sensors.
+All data comes from public IESO report files. There is no reserve feed and no standalone fuel-mix entity. Renewable generation share and carbon intensity (from the generator-output feed), shadow prices, intertie prices, demand, and outage data feed both the standalone grid-condition sensors and the advisory binary sensors.
 
 | IESO feed | Used for | Update behaviour |
 | --- | --- | --- |
