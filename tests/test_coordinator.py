@@ -728,3 +728,183 @@ async def test_first_update_fetches_at_low_monotonic_time(
     assert "lmp" in coord._feed_fetched_at
     # Feeds that returned None are still cadence-stamped (not re-hit).
     assert "tx_outages" in coord._feed_fetched_at
+
+
+def _forecast_stub() -> MagicMock:
+    """Minimal forecast payload for staleness-attribute tests."""
+    forecast = MagicMock()
+    forecast.delivery_date = "2026-04-13"
+    forecast.average_price_mwh = 50.0
+    forecast.average_price_kwh = 5.0
+    forecast.min_price_hour = None
+    forecast.max_price_hour = None
+    forecast.hours = []
+    forecast.cheapest_hours.return_value = [1, 2]
+    return forecast
+
+
+@pytest.mark.asyncio
+async def test_day_ahead_only_failure_retries_on_next_tick(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A transient day-ahead failure is retried on the very next tick.
+
+    The two forecast endpoints are stamped independently: a day-ahead
+    failure must not freeze that endpoint for the whole predispatch report
+    cadence just because the sibling predispatch fetch succeeded.
+    """
+    day_ahead_payload = _forecast_stub()
+    predisp = MagicMock(
+        async_get_predispatch=AsyncMock(return_value=None),
+        async_get_day_ahead=AsyncMock(
+            side_effect=[
+                IESOPredispatchError("day-ahead report down"),
+                day_ahead_payload,
+            ]
+        ),
+    )
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+        predisp,
+    )
+
+    first = await coord._async_update_data()
+    assert predisp.async_get_day_ahead.await_count == 1
+    # A failed endpoint is not cadence-stamped, so it stays due.
+    assert "day_ahead" not in coord._feed_fetched_at
+
+    coord.data = first
+    second = await coord._async_update_data()
+
+    # The next tick retries the failed day-ahead endpoint only; the
+    # successful predispatch sibling is not re-hit inside its window.
+    assert predisp.async_get_day_ahead.await_count == 2
+    assert predisp.async_get_predispatch.await_count == 1
+    assert second.forecast_tomorrow is day_ahead_payload
+
+
+@pytest.mark.asyncio
+async def test_forecast_endpoints_are_cadence_gated_independently(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """Each forecast endpoint keeps its own cadence stamp after success."""
+    today_payload = _forecast_stub()
+    tomorrow_payload = _forecast_stub()
+    predisp = MagicMock(
+        async_get_predispatch=AsyncMock(return_value=today_payload),
+        async_get_day_ahead=AsyncMock(return_value=tomorrow_payload),
+    )
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+        predisp,
+    )
+
+    first = await coord._async_update_data()
+    assert predisp.async_get_predispatch.await_count == 1
+    assert predisp.async_get_day_ahead.await_count == 1
+
+    coord.data = first
+    second = await coord._async_update_data()
+    # Both endpoints are inside their cadence window: nothing is re-fetched.
+    assert second is first
+    assert predisp.async_get_predispatch.await_count == 1
+    assert predisp.async_get_day_ahead.await_count == 1
+
+    # Only the day-ahead endpoint's cadence elapses: it alone is refetched.
+    _expire_cadence(coord, "day_ahead")
+    third = await coord._async_update_data()
+    assert predisp.async_get_day_ahead.await_count == 2
+    assert predisp.async_get_predispatch.await_count == 1
+    assert third.forecast_today is today_payload
+    assert third.forecast_tomorrow is tomorrow_payload
+
+
+def test_day_ahead_endpoint_shares_predispatch_cadence(mock_hass) -> None:
+    """The day-ahead endpoint is gated by the predispatch report cadence."""
+    coord = OntarioEnergyPricingCoordinator(mock_hass, _mock_entry(), admin_fee=1.45)
+    assert coord._feed_cadence("day_ahead") == coord._feed_cadence("predispatch")
+    assert coord._feed_cadence("day_ahead") > 0
+    assert coord._feed_due("day_ahead", 1_000_000.0) is True
+
+
+@pytest.mark.asyncio
+async def test_coordinator_stamps_price_feed_last_updated(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """Fresh LMP/GA data stamps feed_last_updated for both price endpoints."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+
+    result = await coord._async_update_data()
+
+    assert result.feed_last_updated["lmp"].tzinfo is not None
+    assert result.feed_last_updated["ga"].tzinfo is not None
+
+
+def test_price_sensors_expose_source_staleness_attribute(
+    sample_coordinator_data,
+) -> None:
+    """Price sensors expose feed_last_updated so stale prices stay visible."""
+    from custom_components.ontario_energy_pricing import sensor as sensor_module
+
+    lmp_stamp = datetime(2026, 4, 12, 13, 0, tzinfo=UTC)
+    ga_stamp = datetime(2026, 4, 12, 12, 0, tzinfo=UTC)
+    today_stamp = datetime(2026, 4, 12, 11, 0, tzinfo=UTC)
+    tomorrow_stamp = datetime(2026, 4, 12, 10, 0, tzinfo=UTC)
+    data = replace(
+        sample_coordinator_data,
+        forecast_today=_forecast_stub(),
+        forecast_tomorrow=_forecast_stub(),
+        feed_last_updated={
+            "lmp": lmp_stamp,
+            "ga": ga_stamp,
+            "forecast_today": today_stamp,
+            "forecast_tomorrow": tomorrow_stamp,
+        },
+    )
+    coordinator = MagicMock(spec=OntarioEnergyPricingCoordinator)
+    coordinator.data = data
+
+    def _stamped(sensor, expected: datetime) -> None:
+        attrs = sensor.extra_state_attributes
+        assert attrs is not None, type(sensor).__name__
+        assert attrs["feed_last_updated"] == expected.isoformat()
+
+    _stamped(sensor_module.OntarioCurrentLMPSensor(coordinator), lmp_stamp)
+    _stamped(sensor_module.OntarioHourAverageLMPSensor(coordinator), lmp_stamp)
+    _stamped(sensor_module.OntarioGlobalAdjustmentSensor(coordinator), ga_stamp)
+    _stamped(sensor_module.OntarioTotalRateSensor(coordinator), lmp_stamp)
+    _stamped(sensor_module.OntarioTotalRateCADSensor(coordinator), lmp_stamp)
+    _stamped(sensor_module.OntarioForecastTodaySensor(coordinator), today_stamp)
+    _stamped(sensor_module.OntarioForecastTomorrowSensor(coordinator), tomorrow_stamp)
+
+
+def test_price_sensors_omit_staleness_attribute_without_stamp(
+    sample_coordinator_data,
+) -> None:
+    """Without a recorded stamp, price sensors expose no staleness key."""
+    from custom_components.ontario_energy_pricing import sensor as sensor_module
+
+    data = replace(sample_coordinator_data, feed_last_updated={})
+    coordinator = MagicMock(spec=OntarioEnergyPricingCoordinator)
+    coordinator.data = data
+
+    attrs = sensor_module.OntarioCurrentLMPSensor(coordinator).extra_state_attributes
+    assert attrs is not None
+    assert "feed_last_updated" not in attrs

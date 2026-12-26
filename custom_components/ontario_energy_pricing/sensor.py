@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, LOGGER
-from .coordinator import OntarioEnergyPricingCoordinator
+from .coordinator import OntarioEnergyPricingCoordinator, OntarioEnergyPricingData
 from .ieso_intertie_lmp import IESOIntertieLMPData
 from .ieso_predispatch import IESOForecastData
 from .ieso_shadow_prices import IESOShadowPricesData
@@ -99,6 +99,25 @@ async def async_setup_entry(
         )
 
 
+def _feed_age_attributes(
+    data: OntarioEnergyPricingData | None, feed_key: str
+) -> dict[str, Any]:
+    """Return ``{"feed_last_updated": ISO-8601}`` when a feed is stamped.
+
+    The coordinator stamps ``feed_last_updated`` per feed key whenever a
+    feed delivers fresh data; feeds degraded to their previous snapshot
+    keep their older stamp, so the exposed age honestly reflects how
+    stale the source is while a feed is failing.
+    """
+    if not data:
+        return {}
+    stamps = getattr(data, "feed_last_updated", None) or {}
+    timestamp = stamps.get(feed_key)
+    if timestamp is None:
+        return {}
+    return {"feed_last_updated": timestamp.isoformat()}
+
+
 class OntarioEnergyPricingSensor(CoordinatorEntity, SensorEntity):
     """Base class for Ontario Energy Pricing sensors."""
 
@@ -127,6 +146,14 @@ class OntarioEnergyPricingSensor(CoordinatorEntity, SensorEntity):
             translation_key,
         )
 
+    def _feed_age_attributes(self, feed_key: str) -> dict[str, Any]:
+        """Return the recorded last-fetch time for the price feed, when known.
+
+        Price sensors expose ``feed_last_updated`` (ISO-8601) so dashboards
+        can see how stale the price source is while a feed is degraded.
+        """
+        return _feed_age_attributes(self.coordinator.data, feed_key)
+
 
 class OntarioCurrentLMPSensor(OntarioEnergyPricingSensor):
     """Sensor for current LMP price (latest 5-min interval)."""
@@ -149,12 +176,14 @@ class OntarioCurrentLMPSensor(OntarioEnergyPricingSensor):
         """Return sensor attributes."""
         if not self.coordinator.data:
             return None
-        return {
+        attributes: dict[str, Any] = {
             "lmp_mwh": self.coordinator.data.current_lmp_mwh,
             "delivery_hour": self.coordinator.data.delivery_hour,
             "delivery_date": self.coordinator.data.delivery_date,
             "trade_month": self.coordinator.data.trade_month,
         }
+        attributes.update(self._feed_age_attributes("lmp"))
+        return attributes
 
 
 class OntarioHourAverageLMPSensor(OntarioEnergyPricingSensor):
@@ -172,6 +201,11 @@ class OntarioHourAverageLMPSensor(OntarioEnergyPricingSensor):
         if self.coordinator.data:
             return self.coordinator.data.hour_average_lmp_kwh
         return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return sensor attributes."""
+        return self._feed_age_attributes("lmp")
 
 
 class OntarioGlobalAdjustmentSensor(OntarioEnergyPricingSensor):
@@ -195,7 +229,11 @@ class OntarioGlobalAdjustmentSensor(OntarioEnergyPricingSensor):
         """Return sensor attributes."""
         if not self.coordinator.data:
             return {}
-        return {"trade_month": self.coordinator.data.trade_month}
+        attributes: dict[str, str | None] = {
+            "trade_month": self.coordinator.data.trade_month
+        }
+        attributes.update(self._feed_age_attributes("ga"))
+        return attributes
 
 
 class OntarioTotalRateSensor(OntarioEnergyPricingSensor):
@@ -219,11 +257,15 @@ class OntarioTotalRateSensor(OntarioEnergyPricingSensor):
         """Return sensor attributes with component values."""
         if not self.coordinator.data:
             return {}
-        return {
+        attributes: dict[str, Any] = {
             "lmp_rate": self.coordinator.data.current_lmp_kwh,
             "ga_rate": self.coordinator.data.global_adjustment,
             "admin_fee": self.coordinator.data.admin_fee,
         }
+        # LMP and GA share one required fetch slot, so one stamp covers
+        # both components of the total rate.
+        attributes.update(self._feed_age_attributes("lmp"))
+        return attributes
 
 
 class OntarioTotalRateCADSensor(OntarioEnergyPricingSensor):
@@ -244,6 +286,11 @@ class OntarioTotalRateCADSensor(OntarioEnergyPricingSensor):
         if self.coordinator.data:
             return self.coordinator.data.total_rate / 100
         return None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Return sensor attributes."""
+        return self._feed_age_attributes("lmp")
 
 
 # =============================================================================
@@ -283,7 +330,7 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
         if not self.coordinator.data or not self.coordinator.data.forecast_today:
             return {}
         f = self.coordinator.data.forecast_today
-        return {
+        attributes: dict[str, object] = {
             "delivery_date": f.delivery_date,
             "avg_price_mwh": round(f.average_price_mwh, 2),
             "min_price_hour": f.min_price_hour.hour if f.min_price_hour else None,
@@ -299,6 +346,8 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
             "hourly_prices": _hourly_prices_attribute(f),
         }
+        attributes.update(self._feed_age_attributes("forecast_today"))
+        return attributes
 
 
 class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
@@ -323,7 +372,7 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
         if not self.coordinator.data or not self.coordinator.data.forecast_tomorrow:
             return {}
         f = self.coordinator.data.forecast_tomorrow
-        return {
+        attributes: dict[str, object] = {
             "delivery_date": f.delivery_date,
             "avg_price_mwh": round(f.average_price_mwh, 2),
             "min_price_hour": f.min_price_hour.hour if f.min_price_hour else None,
@@ -339,6 +388,8 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
             "hourly_prices": _hourly_prices_attribute(f),
         }
+        attributes.update(self._feed_age_attributes("forecast_tomorrow"))
+        return attributes
 
 
 class OntarioGridDataSensor(CoordinatorEntity, SensorEntity):
@@ -375,14 +426,7 @@ class OntarioGridDataSensor(CoordinatorEntity, SensorEntity):
         keep their older stamp. Sensors expose it as ``feed_last_updated``
         (ISO-8601) so dashboards can show how current the source is.
         """
-        data = self.coordinator.data
-        if not data:
-            return {}
-        stamps = getattr(data, "feed_last_updated", None) or {}
-        timestamp = stamps.get(feed_key)
-        if timestamp is None:
-            return {}
-        return {"feed_last_updated": timestamp.isoformat()}
+        return _feed_age_attributes(self.coordinator.data, feed_key)
 
 
 def _shadow_price_summary(shadow_prices: IESOShadowPricesData) -> dict[str, Any]:
