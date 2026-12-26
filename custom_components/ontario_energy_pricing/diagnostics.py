@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, Final
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
+from .const import resolve_thresholds
+
 # ``async_redact_data`` moved between HA versions: historically in
 # ``homeassistant.helpers.diagnostics``, relocated to
 # ``homeassistant.helpers.redact`` in newer HA (2026.x). Support both so the
@@ -38,10 +40,19 @@ async def async_get_config_entry_diagnostics(
             "domain": entry.domain,
             "version": entry.version,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
+            # Effective user options (advisory thresholds, admin fee, windows);
+            # the location stays redacted like entry data.
+            "options": async_redact_data(dict(entry.options or {}), TO_REDACT),
         },
         "coordinator": {
             "last_update_success": coordinator.last_update_success,
             "update_interval": str(coordinator.update_interval),
+            "zone": coordinator.zone,
+        },
+        "configuration": {
+            # Resolved advisory thresholds actually in effect (options merged
+            # with backward-compatible defaults, same resolver as __init__.py).
+            "resolved_thresholds": resolve_thresholds(entry.options),
         },
     }
 
@@ -60,5 +71,13 @@ async def async_get_config_entry_diagnostics(
         }
     else:
         diagnostics["data"] = None
+
+    # Per-feed last successful-fetch stamps (UTC datetimes on the snapshot)
+    # serialized as ISO-8601 strings; feeds that never succeeded are absent.
+    feed_stamps: dict[str, str] = {}
+    if coordinator.data:
+        stamps = getattr(coordinator.data, "feed_last_updated", None) or {}
+        feed_stamps = {feed: stamp.isoformat() for feed, stamp in stamps.items()}
+    diagnostics["feeds"] = feed_stamps
 
     return diagnostics
