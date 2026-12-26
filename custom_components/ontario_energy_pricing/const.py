@@ -264,10 +264,15 @@ LOCATION_TO_ZONE: Final = {
     "thunder bay": "NORTHWEST",
     "kenora": "NORTHWEST",
     "dryden": "NORTHWEST",
+    "fort frances": "NORTHWEST",
+    "sioux lookout": "NORTHWEST",
     # WEST zone
     "owen sound": "WEST",
     "blue mountains": "WEST",
     "meaford": "WEST",
+    # Additional towns pinned by tests/test_const.py (zone-mapping extension).
+    "elliot lake": "NORTHEAST",
+    "port colborne": "NIAGARA",
 }
 
 # Sorted unique location names for dropdown

@@ -17,6 +17,7 @@ from custom_components.ontario_energy_pricing.ieso_tx_limits import (
     IESOTxLimitsClient,
     IESOTxLimitsData,
     _is_active_now,
+    _map_interface_to_zones,
 )
 
 # Sample XML matching the real TxLimitsOutage0to2Days feed structure.
@@ -242,6 +243,96 @@ def test_empty_feed():
     """An empty feed (no TransmissionFacilityData) returns no limits."""
     limits = _parse_feed(EMPTY_XML, NOW)
     assert len(limits) == 0
+
+
+# Interface names observed in the real IESO TxLimitsOutage0to2Days /
+# TxLimitsOutage3to34Days feeds (archived snapshots 2025-03 .. 2026-07).
+# Every INTERNAL name below must resolve to a concrete IESO zone except the
+# code-name / generic-direction names pinned as honestly UNKNOWN.
+HISTORICAL_INTERNAL_INTERFACES: dict[str, set[str]] = {
+    # Already mapped before this increment (regression pins).
+    "East-West Transfer East [EWTE]": {"EAST", "NORTHEAST", "TORONTO", "ESSA"},
+    "East-West Transfer West [EWTW]": {"NORTHWEST", "WEST"},
+    "Flow Into Ottawa [FIO]": {"OTTAWA"},
+    "Wawa MacKay Flow East-230 [WMFE-230]": {"NORTHEAST"},
+    "Transfer East of Kenora [TEK]": {"NORTHWEST"},
+    "Kenora Area Outflow [KAO]": {"NORTHWEST"},
+    # New mappings pinned by this increment.
+    "Chatham Input [CHIP]": {"SOUTHWEST"},
+    "St. Lawrence West (SLW)": {"EAST"},
+    "St. Lawrence West [SLW]": {"EAST"},
+    "Madawaska Generation": {"EAST"},
+    "Fort Frances Area Inflow [FAI]": {"NORTHWEST"},
+    "Transfer East of Mississagi [MissE]": {"NORTHEAST"},
+    "Transfer West of Mississagi [MissW]": {"NORTHEAST"},
+    "Sudbury Flow West [SFW]": {"NORTHEAST"},
+    "115 kV Dobbin Area Load": {"SOUTHWEST"},
+    "Flow into Dobbin [FID]": {"SOUTHWEST"},
+    "X1P Flow Into Dobbin": {"SOUTHWEST"},
+    "Flow Away from Whitedog Falls [FAWF]": {"NORTHWEST"},
+    "Flow East To Toronto [FETT]": {"TORONTO"},
+    "Virtual Trading Zonal Limit - Northeast": {"NORTHEAST"},
+    "Ontario-Quebec Outaouais 230kV Import": {"OTTAWA"},
+    "Ontario-Quebec Outaouais 230kV Export": {"OTTAWA"},
+    "P33C Chats Falls Inflow": {"OTTAWA"},
+}
+
+UNMAPPABLE_INTERNAL_INTERFACES = frozenset(
+    {
+        "Canyon 115kV Output",
+        "Transfer East of Mackenzie [TEM]",
+        "P502X",
+        "Flow South [FS]",
+        "Negative Buchanan Longwood Input [NBLIP]",
+        "Transfer West of Mackenzie [TWM]",
+        "Flow North [FN]",
+        "Mackenzie Moose Lake Flow West [MMW]",
+    }
+)
+
+
+@pytest.mark.parametrize(
+    "name,expected", sorted(HISTORICAL_INTERNAL_INTERFACES.items())
+)
+def test_historical_internal_interfaces_resolve_to_zones(name, expected):
+    """Each named internal interface maps to its authoritative IESO zone(s)."""
+    assert set(_map_interface_to_zones(name)) == expected
+
+
+def test_internal_corpus_unknown_count_reduced():
+    """Measurement guard: only code-name/generic interfaces stay UNKNOWN.
+
+    Before this increment 25/31 historical internal interfaces were UNKNOWN;
+    the mapping extension must bring it down to the 8 genuinely unmappable
+    names above (no silent dropping, no guessing).
+    """
+    corpus = set(HISTORICAL_INTERNAL_INTERFACES) | UNMAPPABLE_INTERNAL_INTERFACES
+    assert len(corpus) == 31
+    unknown = {n for n in corpus if _map_interface_to_zones(n) == ("UNKNOWN",)}
+    assert unknown == set(UNMAPPABLE_INTERNAL_INTERFACES)
+
+
+@pytest.mark.parametrize(
+    "name",
+    sorted(UNMAPPABLE_INTERNAL_INTERFACES) + ["", "   ", "Totally Unknown Thing"],
+)
+def test_unmappable_and_empty_names_keep_honest_unknown(name):
+    """Unmapped names still resolve to UNKNOWN - never dropped or guessed."""
+    assert _map_interface_to_zones(name) == ("UNKNOWN",)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Ontario-New York Export",
+        "Ontario-Manitoba Import",
+        "Ontario-Quebec Bryson 115 kV Import Winter or Summer",
+        "Ontario-Michigan Export Summer",
+    ],
+)
+def test_intertie_names_keep_provincial_unknown_fallback(name):
+    """Intertie limits are provincial/informational and stay UNKNOWN."""
+    assert _map_interface_to_zones(name) == ("UNKNOWN",)
 
 
 def _async_return(value):

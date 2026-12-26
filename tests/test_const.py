@@ -106,6 +106,25 @@ def test_known_locations_map_to_correct_zone():
         )
 
 
+def test_additional_ontario_towns_map_to_correct_zone():
+    """Towns added by the demand-zone mapping extension resolve, not default."""
+    test_cases = {
+        # NORTHWEST zone (northwestern Ontario hydro/rail towns)
+        "fort frances": "NORTHWEST",
+        "Fort Frances, Ontario": "NORTHWEST",
+        "sioux lookout": "NORTHWEST",
+        # NORTHEAST zone
+        "elliot lake": "NORTHEAST",
+        # NIAGARA zone
+        "port colborne": "NIAGARA",
+    }
+    for location, expected_zone in test_cases.items():
+        result = get_zone_from_location(location)
+        assert result == expected_zone, (
+            f"Failed for '{location}': expected {expected_zone}, got {result}"
+        )
+
+
 def test_unknown_location_defaults_to_toronto():
     """Test that unknown locations default to TORONTO zone."""
     result = get_zone_from_location("Somewhere Unknown")
