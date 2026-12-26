@@ -382,6 +382,38 @@ class TestForecastTodaySensor:
         assert attrs["cheapest_8_hours"] == [1, 2, 3, 4, 5, 6, 7, 8]
         assert attrs["cheapest_16_hours"] == [1, 2, 3, 4, 5, 6, 7, 8]
 
+    def test_sensor_hourly_prices_attribute(self, mock_coordinator) -> None:
+        """Test the forecast exposes per-hour zonal prices for charting."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, forecast_today=_make_forecast("2026-04-12")
+        )
+        sensor = OntarioForecastTodaySensor(mock_coordinator)
+
+        attrs = sensor.extra_state_attributes
+        assert attrs["hourly_prices"] == [
+            {"hour": 1, "price_mwh": 20.0},
+            {"hour": 2, "price_mwh": 40.0},
+            {"hour": 3, "price_mwh": 10.0},
+            {"hour": 4, "price_mwh": 30.0},
+            {"hour": 5, "price_mwh": 50.0},
+            {"hour": 6, "price_mwh": 60.0},
+            {"hour": 7, "price_mwh": 70.0},
+            {"hour": 8, "price_mwh": 80.0},
+        ]
+
+    def test_sensor_hourly_prices_sorted_by_hour(self, mock_coordinator) -> None:
+        """Test hourly prices are ordered by delivery hour even if the feed is not."""
+        forecast = _make_forecast("2026-04-12")
+        shuffled = replace(forecast, hours=list(reversed(forecast.hours)))
+        mock_coordinator.data = replace(mock_coordinator.data, forecast_today=shuffled)
+        sensor = OntarioForecastTodaySensor(mock_coordinator)
+
+        attrs = sensor.extra_state_attributes
+        prices = attrs["hourly_prices"]
+        assert [p["hour"] for p in prices] == [1, 2, 3, 4, 5, 6, 7, 8]
+        assert prices[0]["price_mwh"] == 20.0
+        assert prices[-1]["price_mwh"] == 80.0
+
     def test_sensor_missing_data(self, mock_coordinator) -> None:
         """Test sensor returns None and empty attributes without forecast data."""
         sensor = OntarioForecastTodaySensor(mock_coordinator)
@@ -418,6 +450,18 @@ class TestForecastTomorrowSensor:
         assert attrs["min_price_hour"] == 3
         assert attrs["max_price_hour"] == 8
         assert attrs["cheapest_4_hours"] == [1, 2, 3, 4]
+
+    def test_sensor_hourly_prices_attribute(self, mock_coordinator) -> None:
+        """Test tomorrow's forecast exposes per-hour zonal prices too."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, forecast_tomorrow=_make_forecast("2026-04-13")
+        )
+        sensor = OntarioForecastTomorrowSensor(mock_coordinator)
+
+        attrs = sensor.extra_state_attributes
+        assert attrs["hourly_prices"][0] == {"hour": 1, "price_mwh": 20.0}
+        assert attrs["hourly_prices"][-1] == {"hour": 8, "price_mwh": 80.0}
+        assert len(attrs["hourly_prices"]) == 8
 
     def test_sensor_missing_data(self, mock_coordinator) -> None:
         """Test sensor returns None and empty attributes when tomorrow is absent."""

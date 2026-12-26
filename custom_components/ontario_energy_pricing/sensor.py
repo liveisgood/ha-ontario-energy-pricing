@@ -18,6 +18,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, LOGGER
 from .coordinator import OntarioEnergyPricingCoordinator
 from .ieso_intertie_lmp import IESOIntertieLMPData
+from .ieso_predispatch import IESOForecastData
 from .ieso_shadow_prices import IESOShadowPricesData
 
 
@@ -250,6 +251,16 @@ class OntarioTotalRateCADSensor(OntarioEnergyPricingSensor):
 # =============================================================================
 
 
+def _hourly_prices_attribute(
+    forecast: IESOForecastData,
+) -> list[dict[str, object]]:
+    """Per-hour zonal prices ordered by delivery hour, for dashboard charting."""
+    return [
+        {"hour": h.hour, "price_mwh": round(h.zonal_price_mwh, 2)}
+        for h in sorted(forecast.hours, key=lambda h: h.hour)
+    ]
+
+
 class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
     """Sensor for today's predispatch forecast average price."""
 
@@ -286,6 +297,7 @@ class OntarioForecastTodaySensor(OntarioEnergyPricingSensor):
             "cheapest_4_hours": sorted(f.cheapest_hours(4)),
             "cheapest_8_hours": sorted(f.cheapest_hours(8)),
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
+            "hourly_prices": _hourly_prices_attribute(f),
         }
 
 
@@ -325,6 +337,7 @@ class OntarioForecastTomorrowSensor(OntarioEnergyPricingSensor):
             "cheapest_4_hours": sorted(f.cheapest_hours(4)),
             "cheapest_8_hours": sorted(f.cheapest_hours(8)),
             "cheapest_16_hours": sorted(f.cheapest_hours(16)),
+            "hourly_prices": _hourly_prices_attribute(f),
         }
 
 

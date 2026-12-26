@@ -31,7 +31,7 @@ PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q --cov=custom_components.ontario_energy_pricing --cov-report=term
 ```
 
-Expected baseline on the current code in the full test environment: 669 passed, 0 failed, 0 errors. Measured line coverage is 92% overall and 90% for `config_flow.py`. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite and Ruff checks run in `.github/workflows/tests.yml` on Python 3.12. Ruff is pinned in `tests/requirements-test.txt` so CI uses a known ruleset.
+Expected baseline on the current code in the full test environment: 672 passed, 0 failed, 0 errors. Measured line coverage is 92% overall and 90% for `config_flow.py`. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite and Ruff checks run in `.github/workflows/tests.yml` on Python 3.12. Ruff is pinned in `tests/requirements-test.txt` so CI uses a known ruleset.
 
 The old minimal Home Assistant stub outside the repository is no longer sufficient to collect or run the full suite: `tests/test_config_flow.py` imports real-HA `InvalidData` and needs the `hass` fixture, and the sensor metadata tests use `native_unit_of_measurement`. Do not add fake fixtures to make flow tests pass. Report the exact command and result; do not claim a passing suite when errors remain.
 
@@ -57,3 +57,5 @@ Mypy is not wired into CI. `mypy.ini` was removed after a one-off local run with
 - The integration is a single config entry. One location maps to one IESO zone.
 - The total rate includes LMP, Global Adjustment, and the configured admin fee only. Taxes, delivery, and other bill charges are excluded.
 - Cheapest-hours sensors select the next-N cheapest hours across today's predispatch and tomorrow's day-ahead forecast, timezone-aware against Home Assistant's configured timezone, skipping elapsed hours. They expose `selected_hours`, `cheapest_windows`, and `next_window_start`/`next_window_end` attributes and update when either forecast updates. Unique IDs stay `ontario_energy_pricing_cheapest_hours_{name}` with literal English names.
+
+The forecast sensors (`sensor.forecast_today`, `sensor.forecast_tomorrow`) also expose an `hourly_prices` attribute: per-hour zonal prices in $/MWh as `{hour, price_mwh}` objects ordered by delivery hour (1-24). Today carries the hours the predispatch feed provides; tomorrow carries the full day-ahead set. Keep the ordering and rounding consistent when touching either attribute block.
