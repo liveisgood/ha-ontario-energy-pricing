@@ -18,6 +18,7 @@ window add/remove steps.
 from __future__ import annotations
 
 from typing import Any, cast
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.config_entries import ConfigEntry
@@ -330,7 +331,10 @@ async def test_options_flow_rejects_out_of_range_thresholds(
 
     stored = hass.config_entries.async_get_entry(entry.entry_id)
     assert stored is not None
-    assert stored.options == {}
+    assert stored.options[CONF_ADMIN_FEE] == 1.45
+    assert stored.options[CONF_LOCATION] == LOCATION
+    assert stored.options[CONF_CHEAPEST_WINDOWS] == []
+    assert key not in stored.options
 
     # The flow is still usable: a corrected submission saves valid values.
     options = cast(
@@ -523,3 +527,195 @@ async def test_options_flow_accepts_threshold_bounds(
     stored = hass.config_entries.async_get_entry(entry.entry_id)
     assert stored is not None
     assert stored.options[key] == boundary_value
+
+
+@pytest.mark.asyncio
+async def test_config_flow_initial_windows_persist_in_options(
+    hass: HomeAssistant,
+) -> None:
+    """Initial cheapest-hours windows are stored where the runtime reads them."""
+    result = await _start_user_flow(hass)
+    result = await _complete_user_step(
+        hass, result, {CONF_ADMIN_FEE: 1.45, CONF_LOCATION: LOCATION}
+    )
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"add_window": True}
+        ),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "add_window"
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"name": "Evening", CONF_WINDOW_HOURS: 4},
+        ),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "setup_windows"
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(result["flow_id"], {}),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.options[CONF_ADMIN_FEE] == 1.45
+    assert entry.options[CONF_LOCATION] == LOCATION
+    assert entry.options[CONF_CHEAPEST_WINDOWS] == [
+        {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    ]
+
+
+@pytest.mark.asyncio
+async def test_config_flow_can_remove_window_before_create(
+    hass: HomeAssistant,
+) -> None:
+    """The initial setup flow can add and remove a window before creating."""
+    result = await _start_user_flow(hass)
+    result = await _complete_user_step(
+        hass, result, {CONF_ADMIN_FEE: 1.45, CONF_LOCATION: LOCATION}
+    )
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"add_window": True}
+        ),
+    )
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {"name": "Evening", CONF_WINDOW_HOURS: 4},
+        ),
+    )
+    assert result["step_id"] == "setup_windows"
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"remove_window": "Evening"}
+        ),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "remove_window"
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(
+            result["flow_id"], {"confirm_remove": True}
+        ),
+    )
+    assert result["step_id"] == "setup_windows"
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_configure(result["flow_id"], {}),
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    entry = result["result"]
+    assert entry.options[CONF_CHEAPEST_WINDOWS] == []
+
+
+@pytest.mark.asyncio
+async def test_options_flow_preserves_edited_fields_across_add_window(
+    hass: HomeAssistant,
+) -> None:
+    """Edited fee, location, and thresholds survive the Add Window detour."""
+    entry = await _create_entry(hass)
+    options = await _open_options_flow(hass, entry)
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {
+                CONF_ADMIN_FEE: 2.75,
+                CONF_LOCATION: LOCATION,
+                "add_window": True,
+                **CUSTOM_THRESHOLDS,
+            },
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "add_window"
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {"name": "Evening", CONF_WINDOW_HOURS: 4},
+        ),
+    )
+    assert options["type"] is FlowResultType.FORM
+    assert options["step_id"] == "init"
+
+    defaults = options["data_schema"]({})
+    assert defaults[CONF_ADMIN_FEE] == 2.75
+    assert defaults[CONF_LOCATION] == LOCATION
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert defaults[key] == expected
+
+    options = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(
+            options["flow_id"],
+            {**defaults, "add_window": False, "remove_window": ""},
+        ),
+    )
+    assert options["type"] is FlowResultType.CREATE_ENTRY
+    assert options["data"][CONF_ADMIN_FEE] == 2.75
+    assert options["data"][CONF_LOCATION] == LOCATION
+    assert options["data"][CONF_CHEAPEST_WINDOWS] == [
+        {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    ]
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert options["data"][key] == expected
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options[CONF_ADMIN_FEE] == 2.75
+    assert stored.options[CONF_LOCATION] == LOCATION
+    assert stored.options[CONF_CHEAPEST_WINDOWS] == [
+        {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    ]
+    for key, expected in CUSTOM_THRESHOLDS.items():
+        assert stored.options[key] == expected
+
+
+@pytest.mark.asyncio
+async def test_config_flow_reconfigure_updates_options(hass: HomeAssistant) -> None:
+    """Reconfigure writes the runtime source of truth, not just legacy data."""
+    entry = await _create_entry(hass)
+    result = cast(
+        FlowResultDict,
+        await hass.config_entries.flow.async_init(
+            DOMAIN,
+            context={"source": "reconfigure", "entry_id": entry.entry_id},
+        ),
+    )
+    assert result["type"] is FlowResultType.FORM
+    assert result["step_id"] == "reconfigure"
+
+    with (
+        patch(
+            "custom_components.ontario_energy_pricing.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "custom_components.ontario_energy_pricing.async_unload_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        result = cast(
+            FlowResultDict,
+            await hass.config_entries.flow.async_configure(
+                result["flow_id"],
+                {CONF_ADMIN_FEE: 2.75, CONF_LOCATION: LOCATION},
+            ),
+        )
+        assert result["type"] is FlowResultType.ABORT
+        assert result.get("reason") == "reconfigure_successful"
+        await hass.async_block_till_done()
+
+    stored = hass.config_entries.async_get_entry(entry.entry_id)
+    assert stored is not None
+    assert stored.options[CONF_ADMIN_FEE] == 2.75
+    assert stored.options[CONF_LOCATION] == LOCATION
+    assert stored.options[CONF_CHEAPEST_WINDOWS] == []

@@ -13,14 +13,43 @@ import voluptuous as vol
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.helpers import config_validation as cv
 
-from .const import CONF_ADMIN_FEE, CONF_LOCATION, DOMAIN, LOGGER, resolve_thresholds
+from .const import (
+    CONF_ADMIN_FEE,
+    CONF_CHEAPEST_WINDOWS,
+    CONF_LOCATION,
+    DOMAIN,
+    LOGGER,
+    resolve_thresholds,
+)
 from .coordinator import OntarioEnergyPricingCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 # Modern type alias for config entry with runtime_data type
 OntarioEnergyPricingConfigEntry = ConfigEntry[OntarioEnergyPricingCoordinator]
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Migrate v1 data-only entries to options-backed settings."""
+    if entry.version > 2:
+        return False
+
+    if entry.version < 2:
+        new_options = dict(entry.options)
+        for key in (CONF_ADMIN_FEE, CONF_CHEAPEST_WINDOWS, CONF_LOCATION):
+            if key not in new_options and key in entry.data:
+                new_options[key] = entry.data[key]
+
+        hass.config_entries.async_update_entry(
+            entry,
+            options=new_options,
+            version=2,
+        )
+
+    return True
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
