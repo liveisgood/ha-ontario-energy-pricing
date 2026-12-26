@@ -12,7 +12,7 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 - A location-to-IESO-zone mapping for cities across Ontario
 - Today's predispatch price forecast and tomorrow's day-ahead forecast
 - Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, outage count, and outage capacity impact
-- Binary sensors that switch on during the cheapest N hours of today's forecast
+- Binary sensors that switch on during the next-N cheapest hours across today's and tomorrow's forecasts
 - Advisory binary sensors for negative prices, grid stress, transmission outages, congestion, intertie spreads, and unusual demand
 - Configurable advisory thresholds for the grid-stress, congestion, intertie-arbitrage, and demand-anomaly signals
 - Local polling with no cloud account and no API key
@@ -109,7 +109,7 @@ The grid-condition sensors declare their own units and display precision: %, gCO
 
 | Entity ID | Default name | Turns on when |
 | --- | --- | --- |
-| `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured cheapest hours in today's predispatch forecast. |
+| `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured next-N cheapest upcoming hours across today's predispatch and tomorrow's day-ahead forecasts, skipping hours that have already elapsed. |
 | `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
 | `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-capacity, outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
 | `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
@@ -130,8 +130,10 @@ A cheapest-hours window is a named load and a number of hours between 1 and 24. 
 
 - Add a window from the initial setup flow or from **Configure** on the integration card.
 - Window names must be unique.
-- The sensor looks at today's predispatch forecast, picks the cheapest N hours, and turns on while the current hour is in that set.
-- When the forecast updates, the selected hours can move. The sensor follows the latest forecast rather than locking in a morning selection.
+- The sensor rolls forward continuously: it picks the next-N cheapest hours across today's predispatch and tomorrow's day-ahead forecast, skips hours that have already elapsed in Home Assistant's timezone, and turns on while the current hour is in that set.
+- A day-ahead report whose delivery date is not local tomorrow is ignored until it is fresh; the sensor stays unknown only while today's forecast itself is missing or stale.
+- Attributes expose the selection: `selected_hours` (delivery date, hour, and price per selected hour), `cheapest_windows`, and `next_window_start` / `next_window_end` for the upcoming window.
+- When either forecast updates, the selected hours can move. The sensor follows the latest forecast rather than locking in a morning selection.
 
 There is no dedicated price-threshold binary sensor. Use `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger when you want to switch at a specific price.
 

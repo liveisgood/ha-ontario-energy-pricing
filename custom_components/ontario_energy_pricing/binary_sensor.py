@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -39,6 +39,7 @@ from .coordinator import (
     OntarioEnergyPricingCoordinator,
     OntarioEnergyPricingData,
 )
+from .ieso_predispatch import select_next_cheapest_hours
 
 LOGGER = logging.getLogger(__name__)
 
@@ -61,14 +62,82 @@ def _local_now(hass: HomeAssistant | None) -> datetime:
     return datetime.now().astimezone()
 
 
-def _forecast_is_for_local_today(forecast: Any, hass: HomeAssistant | None) -> bool:
-    """Return True when a forecast's delivery date is today's local date."""
-    if forecast is None:
-        return False
-    delivery_date = getattr(forecast, "delivery_date", None)
-    if not isinstance(delivery_date, str) or not delivery_date:
-        return False
-    return delivery_date == _local_now(hass).date().isoformat()
+def _cheapest_window_view(
+    data: Any,
+    hass: HomeAssistant | None,
+    num_hours: int,
+) -> dict[str, object] | None:
+    """Build the rolling next-N cheapest-hours view across today+tomorrow.
+
+    Selection spans today's predispatch and tomorrow's day-ahead report,
+    timezone-aware against Home Assistant's configured timezone: hours that
+    have already elapsed are skipped, and a day-ahead report whose delivery
+    date is not local tomorrow is ignored. Returns None when no fresh today
+    forecast exists so the sensor reports unknown.
+    """
+    now = _local_now(hass)
+    today = now.date().isoformat()
+    tomorrow = (now.date() + timedelta(days=1)).isoformat()
+
+    forecast_today = getattr(data, "forecast_today", None)
+    delivery_date = getattr(forecast_today, "delivery_date", None)
+    if not isinstance(delivery_date, str) or delivery_date != today:
+        return None
+
+    forecasts: list[Any] = [forecast_today]
+    forecast_tomorrow = getattr(data, "forecast_tomorrow", None)
+    tomorrow_delivery = getattr(forecast_tomorrow, "delivery_date", None)
+    if isinstance(tomorrow_delivery, str) and tomorrow_delivery == tomorrow:
+        forecasts.append(forecast_tomorrow)
+
+    current_hour = _current_ieso_hour(data, hass)
+    selected = select_next_cheapest_hours(forecasts, num_hours, today, current_hour)
+
+    tz = now.tzinfo
+    midnight = datetime(now.year, now.month, now.day, tzinfo=tz)
+
+    def slot_index(ref: Any) -> int:
+        """Absolute hour slot of a selection, counted from local midnight."""
+        ref_date = date.fromisoformat(str(ref.delivery_date))
+        day_offset = (ref_date - now.date()).days
+        return day_offset * 24 + (int(ref.hour) - 1)
+
+    windows: list[tuple[int, int]] = []
+    for ref in selected:
+        index = slot_index(ref)
+        if windows and index == windows[-1][1] + 1:
+            windows[-1] = (windows[-1][0], index)
+        else:
+            windows.append((index, index))
+
+    def bound(index: int) -> str:
+        return (midnight + timedelta(hours=index)).isoformat()
+
+    window_bounds: list[dict[str, str]] = [
+        {"start": bound(start), "end": bound(end + 1)} for start, end in windows
+    ]
+    on = any(
+        ref.delivery_date == today and int(ref.hour) == current_hour for ref in selected
+    )
+    average_kwh = getattr(forecast_today, "average_price_kwh", 0.0)
+    return {
+        "on": on,
+        "cheapest_hours": sorted({int(ref.hour) for ref in selected}),
+        "num_cheapest_hours": num_hours,
+        "current_hour": current_hour,
+        "forecast_price_cents_per_kwh": round(float(average_kwh), 2),
+        "selected_hours": [
+            {
+                "delivery_date": str(ref.delivery_date),
+                "hour": int(ref.hour),
+                "price_cents_per_kwh": round(float(ref.zonal_price_mwh) / 10, 2),
+            }
+            for ref in selected
+        ],
+        "cheapest_windows": window_bounds,
+        "next_window_start": window_bounds[0]["start"] if window_bounds else None,
+        "next_window_end": window_bounds[0]["end"] if window_bounds else None,
+    }
 
 
 def _current_ieso_hour(data: Any, hass: HomeAssistant | None) -> int:
@@ -207,40 +276,33 @@ class OntarioCheapestHoursBinarySensor(
 
     @property
     def is_on(self) -> bool | None:
-        """Return True if current hour is in cheapest window."""
+        """Return True if the current hour is among the next-cheapest hours."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
-        if not data or not data.forecast_today:
+        if not data:
             return None
-        if not _forecast_is_for_local_today(
-            data.forecast_today, getattr(self.coordinator, "hass", None)
-        ):
+        view = _cheapest_window_view(
+            data,
+            getattr(self.coordinator, "hass", None),
+            self._window_config.get("window_hours", 16),
+        )
+        if view is None:
             return None
-
-        current_hour = _current_ieso_hour(data, getattr(self.coordinator, "hass", None))
-        num_hours = self._window_config.get("window_hours", 16)
-        return data.forecast_today.is_in_cheapest_hours(current_hour, num_hours)
+        return bool(view["on"])
 
     @property
     def extra_state_attributes(self) -> dict[str, object] | None:
         """Return entity specific state attributes."""
         data: OntarioEnergyPricingData | None = self.coordinator.data
-        if not data or not data.forecast_today:
+        if not data:
             return None
-        if not _forecast_is_for_local_today(
-            data.forecast_today, getattr(self.coordinator, "hass", None)
-        ):
+        view = _cheapest_window_view(
+            data,
+            getattr(self.coordinator, "hass", None),
+            self._window_config.get("window_hours", 16),
+        )
+        if view is None:
             return None
-        num_hours = self._window_config.get("window_hours", 16)
-        current_hour = _current_ieso_hour(data, getattr(self.coordinator, "hass", None))
-        cheapest = data.forecast_today.cheapest_hours(num_hours)
-        return {
-            "cheapest_hours": sorted(cheapest),
-            "num_cheapest_hours": num_hours,
-            "current_hour": current_hour,
-            "forecast_price_cents_per_kwh": round(
-                data.forecast_today.average_price_kwh, 2
-            ),
-        }
+        return {key: value for key, value in view.items() if key != "on"}
 
 
 class OntarioNegativePriceSensor(

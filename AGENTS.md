@@ -53,4 +53,4 @@ The old minimal Home Assistant stub outside the repository is no longer sufficie
 - There is no dedicated price-threshold binary sensor; users combine `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger.
 - The integration is a single config entry. One location maps to one IESO zone.
 - The total rate includes LMP, Global Adjustment, and the configured admin fee only. Taxes, delivery, and other bill charges are excluded.
-- Cheapest-hours sensors follow today's predispatch forecast and update when the forecast updates.
+- Cheapest-hours sensors select the next-N cheapest hours across today's predispatch and tomorrow's day-ahead forecast, timezone-aware against Home Assistant's configured timezone, skipping elapsed hours. They expose `selected_hours`, `cheapest_windows`, and `next_window_start`/`next_window_end` attributes and update when either forecast updates. Unique IDs stay `ontario_energy_pricing_cheapest_hours_{name}` with literal English names.

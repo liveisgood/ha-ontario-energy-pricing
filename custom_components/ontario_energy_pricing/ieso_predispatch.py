@@ -12,6 +12,7 @@ Conversion to c/kWh: $/MWh x 100c/$ / 1000kWh/MWh = $/MWh / 10
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
@@ -104,6 +105,75 @@ class IESOForecastData:
             num_hours: How many cheapest hours to consider.
         """
         return current_hour in self.cheapest_hours(num_hours)
+
+
+@dataclass(frozen=True, slots=True)
+class IESOFutureHourRef:
+    """A selectable future forecast hour tagged with its delivery date."""
+
+    delivery_date: str  # YYYY-MM-DD
+    hour: int  # 1-24, IESO delivery-hour convention
+    zonal_price_mwh: float  # $/MWh
+
+
+def upcoming_forecast_hours(
+    forecast: IESOForecastData,
+    cutoff_date: str,
+    cutoff_hour: int,
+) -> list[IESOFutureHourRef]:
+    """Return the forecast hours that have not elapsed relative to a cutoff.
+
+    Hours on dates before ``cutoff_date`` have all elapsed. On
+    ``cutoff_date`` itself, hours below ``cutoff_hour`` are elapsed; the
+    cutoff hour is still being delivered and is kept. ISO ``YYYY-MM-DD``
+    strings compare chronologically.
+    """
+    refs: list[IESOFutureHourRef] = []
+    for hour_data in forecast.hours:
+        if forecast.delivery_date > cutoff_date:
+            keep = True
+        elif forecast.delivery_date == cutoff_date:
+            keep = hour_data.hour >= cutoff_hour
+        else:
+            keep = False
+        if keep:
+            refs.append(
+                IESOFutureHourRef(
+                    delivery_date=forecast.delivery_date,
+                    hour=hour_data.hour,
+                    zonal_price_mwh=hour_data.zonal_price_mwh,
+                )
+            )
+    return refs
+
+
+def select_next_cheapest_hours(
+    forecasts: Sequence[IESOForecastData],
+    num_hours: int,
+    cutoff_date: str,
+    cutoff_hour: int,
+) -> list[IESOFutureHourRef]:
+    """Select the next ``num_hours`` cheapest upcoming hours across forecasts.
+
+    Forecasts are normally today's predispatch followed by tomorrow's
+    day-ahead report. Elapsed hours are excluded (see
+    :func:`upcoming_forecast_hours`). Price ties break toward the earlier
+    delivery date then the lower hour number. The result is sorted
+    chronologically and may be shorter than ``num_hours`` when fewer
+    candidate hours remain.
+    """
+    if num_hours < 1:
+        return []
+    candidates: list[IESOFutureHourRef] = []
+    for forecast in forecasts:
+        candidates.extend(upcoming_forecast_hours(forecast, cutoff_date, cutoff_hour))
+    ranked = sorted(
+        candidates,
+        key=lambda ref: (ref.zonal_price_mwh, ref.delivery_date, ref.hour),
+    )
+    selected = ranked[:num_hours]
+    selected.sort(key=lambda ref: (ref.delivery_date, ref.hour))
+    return selected
 
 
 class IESOPredispatchClient:

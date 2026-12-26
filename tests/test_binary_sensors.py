@@ -154,24 +154,63 @@ def test_cheapest_hours_uses_feed_delivery_hour(
     assert attrs["current_hour"] == 3
 
 
-def test_cheapest_hours_feed_hour_not_in_cheapest_window(
+def _priced_forecast(
+    delivery_date: str,
+    prices: dict[int, float],
+    default_price: float = 50.0,
+) -> IESOForecastData:
+    """Build a 24-hour forecast with explicit per-hour $/MWh prices."""
+    hours: list[IESOForecastHour] = []
+    for hour in range(1, 25):
+        price = prices.get(hour, default_price)
+        hours.append(
+            IESOForecastHour(
+                hour=hour,
+                zonal_price_mwh=price,
+                zonal_price_kwh=price / 10,
+                loss_price_mwh=0.0,
+                congestion_price_mwh=0.0,
+                flag="",
+            )
+        )
+    return IESOForecastData(
+        delivery_date=delivery_date,
+        created_at=datetime(2026, 1, 15),
+        hours=hours,
+    )
+
+
+def test_cheapest_hours_rolling_current_hour_outside_selection_is_off(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A feed hour outside the cheapest window must report off."""
-    fixed_now = datetime(2026, 1, 15, 3, 30, tzinfo=ZoneInfo("America/Toronto"))
+    """An expensive current hour reports off while a cheaper future hour is picked.
+
+    Rolling next-N selection prefers cheaper upcoming hours (including
+    tomorrow's day-ahead) over an expensive current hour, which the old
+    today-only whole-day selection never did.
+    """
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
     monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
 
-    forecast = _make_forecast("2026-01-15", {3, 4, 5})
-    # Local time would suggest IESO hour 4 (cheap); feed says hour 6 (not cheap).
+    today = _priced_forecast("2026-01-15", {14: 10.0}, default_price=20.0)
+    tomorrow = _priced_forecast("2026-01-16", {1: 1.0}, default_price=30.0)
     sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
-        _make_coordinator(SimpleNamespace(forecast_today=forecast, delivery_hour=6)),
-        {"name": "Test", "window_hours": 3},
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=today, forecast_tomorrow=tomorrow, delivery_hour=14
+            )
+        ),
+        {"name": "Test", "window_hours": 1},
     )
 
     assert sensor.is_on is False
     attrs = sensor.extra_state_attributes
     assert attrs is not None
-    assert attrs["current_hour"] == 6
+    assert attrs["current_hour"] == 14
+    assert attrs["selected_hours"] == [
+        {"delivery_date": "2026-01-16", "hour": 1, "price_cents_per_kwh": 0.1}
+    ]
+    assert attrs["next_window_start"] == "2026-01-16T00:00:00-05:00"
 
 
 @pytest.mark.parametrize("delivery_hour", [None, "not-a-number", 0, 25, True])
@@ -661,6 +700,235 @@ def test_demand_anomaly_uses_configured_history_size() -> None:
     assert configured_sensor._recent_total_demand.maxlen == 6
     _feed_demand_intervals(configured_sensor, [100.0] * 7)
     assert len(configured_sensor._recent_total_demand) == 6
+
+
+# --- P1 rolling next-N cheapest windows (today + tomorrow) ---
+
+
+def test_cheapest_hours_rolling_selects_across_today_and_tomorrow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The next-N selection spans today and tomorrow, ordered chronologically."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    today = _priced_forecast("2026-01-15", {14: 10.0}, default_price=20.0)
+    tomorrow = _priced_forecast("2026-01-16", {1: 1.0, 2: 2.0}, default_price=30.0)
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=today, forecast_tomorrow=tomorrow, delivery_hour=14
+            )
+        ),
+        {"name": "Test", "window_hours": 3},
+    )
+
+    # Cheapest upcoming hours: tomorrow 01:00 (1.0), tomorrow 02:00 (2.0),
+    # then today hour 14 (10.0) beats every remaining 20.0/30.0 hour.
+    assert sensor.is_on is True
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    assert attrs["selected_hours"] == [
+        {"delivery_date": "2026-01-15", "hour": 14, "price_cents_per_kwh": 1.0},
+        {"delivery_date": "2026-01-16", "hour": 1, "price_cents_per_kwh": 0.1},
+        {"delivery_date": "2026-01-16", "hour": 2, "price_cents_per_kwh": 0.2},
+    ]
+    assert attrs["cheapest_windows"] == [
+        {
+            "start": "2026-01-15T13:00:00-05:00",
+            "end": "2026-01-15T14:00:00-05:00",
+        },
+        {
+            "start": "2026-01-16T00:00:00-05:00",
+            "end": "2026-01-16T02:00:00-05:00",
+        },
+    ]
+    assert attrs["next_window_start"] == "2026-01-15T13:00:00-05:00"
+    assert attrs["next_window_end"] == "2026-01-15T14:00:00-05:00"
+
+
+def test_cheapest_hours_rolling_skips_elapsed_today_hours(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Overall-cheapest elapsed hours must never enter the rolling selection."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    # Hours 3-5 are the day's overall cheapest but are already elapsed;
+    # the feed confirms the current delivery hour is 14.
+    today = _priced_forecast("2026-01-15", {3: 1.0, 4: 2.0, 5: 3.0}, default_price=20.0)
+    tomorrow = _priced_forecast("2026-01-16", {}, default_price=30.0)
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=today, forecast_tomorrow=tomorrow, delivery_hour=14
+            )
+        ),
+        {"name": "Test", "window_hours": 3},
+    )
+
+    assert sensor.is_on is True
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    selected = attrs["selected_hours"]
+    assert [(item["delivery_date"], item["hour"]) for item in selected] == [
+        ("2026-01-15", 14),
+        ("2026-01-15", 15),
+        ("2026-01-15", 16),
+    ]
+    assert attrs["cheapest_windows"] == [
+        {
+            "start": "2026-01-15T13:00:00-05:00",
+            "end": "2026-01-15T16:00:00-05:00",
+        }
+    ]
+
+
+def test_cheapest_hours_rolling_groups_contiguous_windows_across_midnight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Consecutive selected hours merge into one window across midnight."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    today = _priced_forecast("2026-01-15", {23: 1.0, 24: 2.0}, default_price=20.0)
+    tomorrow = _priced_forecast("2026-01-16", {1: 3.0}, default_price=30.0)
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=today, forecast_tomorrow=tomorrow, delivery_hour=14
+            )
+        ),
+        {"name": "Test", "window_hours": 3},
+    )
+
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    selected_pairs = [
+        (item["delivery_date"], item["hour"]) for item in attrs["selected_hours"]
+    ]
+    assert selected_pairs == [
+        ("2026-01-15", 23),
+        ("2026-01-15", 24),
+        ("2026-01-16", 1),
+    ]
+    # Hour 23 = 22:00-23:00, hour 24 = 23:00-00:00, tomorrow hour 1 = 00:00-01:00:
+    # one contiguous window from 22:00 local until 01:00 the next day.
+    assert attrs["cheapest_windows"] == [
+        {
+            "start": "2026-01-15T22:00:00-05:00",
+            "end": "2026-01-16T01:00:00-05:00",
+        }
+    ]
+    assert attrs["next_window_start"] == "2026-01-15T22:00:00-05:00"
+    assert attrs["next_window_end"] == "2026-01-16T01:00:00-05:00"
+
+
+def test_cheapest_hours_rolling_ignores_stale_tomorrow_forecast(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A day-ahead report whose date is not local tomorrow is excluded."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    today = _priced_forecast("2026-01-15", {14: 1.0}, default_price=20.0)
+    stale_tomorrow = _priced_forecast("2026-01-15", {1: 0.5}, default_price=20.0)
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=today,
+                forecast_tomorrow=stale_tomorrow,
+                delivery_hour=14,
+            )
+        ),
+        {"name": "Test", "window_hours": 3},
+    )
+
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    assert [
+        (item["delivery_date"], item["hour"]) for item in attrs["selected_hours"]
+    ] == [("2026-01-15", 14), ("2026-01-15", 15), ("2026-01-15", 16)]
+
+
+def test_cheapest_hours_stale_today_is_unknown_even_with_fresh_tomorrow(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a fresh today forecast the sensor stays unknown."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    stale_today = _priced_forecast("2026-01-14", {3: 1.0})
+    fresh_tomorrow = _priced_forecast("2026-01-16", {1: 1.0})
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(
+            SimpleNamespace(
+                forecast_today=stale_today,
+                forecast_tomorrow=fresh_tomorrow,
+                delivery_hour=3,
+            )
+        ),
+        {"name": "Test", "window_hours": 3},
+    )
+
+    assert sensor.is_on is None
+    assert sensor.extra_state_attributes is None
+
+
+def test_cheapest_hours_unique_id_and_name_stay_stable() -> None:
+    """Rolling selection must not change unique IDs or literal English names."""
+    coordinator = _make_coordinator(SimpleNamespace(forecast_today=None))
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        coordinator,
+        {"name": "Pool Pump", "window_hours": 8},
+    )
+
+    assert sensor.unique_id == "ontario_energy_pricing_cheapest_hours_Pool Pump"
+    assert sensor.name == "Cheapest Hours: Pool Pump"
+
+
+def test_upcoming_forecast_hours_cutoff_semantics() -> None:
+    """The predispatch helper keeps only non-elapsed hours per cutoff."""
+    from custom_components.ontario_energy_pricing.ieso_predispatch import (
+        upcoming_forecast_hours,
+    )
+
+    same_day = _priced_forecast("2026-01-15", {})
+    refs = upcoming_forecast_hours(same_day, "2026-01-15", 14)
+    assert [ref.hour for ref in refs] == list(range(14, 25))
+    assert all(ref.delivery_date == "2026-01-15" for ref in refs)
+
+    past = upcoming_forecast_hours(_priced_forecast("2026-01-14", {}), "2026-01-15", 14)
+    assert past == []
+
+    later = upcoming_forecast_hours(
+        _priced_forecast("2026-01-16", {}), "2026-01-15", 14
+    )
+    assert [ref.hour for ref in later] == list(range(1, 25))
+
+
+def test_select_next_cheapest_hours_orders_and_breaks_ties() -> None:
+    """Selection sorts chronologically and breaks price ties by date then hour."""
+    from custom_components.ontario_energy_pricing.ieso_predispatch import (
+        select_next_cheapest_hours,
+    )
+
+    today = _priced_forecast("2026-01-15", {15: 1.0, 20: 1.0})
+    tomorrow = _priced_forecast("2026-01-16", {1: 1.0})
+    selected = select_next_cheapest_hours([today, tomorrow], 3, "2026-01-15", 14)
+    assert [(r.delivery_date, r.hour) for r in selected] == [
+        ("2026-01-15", 15),
+        ("2026-01-15", 20),
+        ("2026-01-16", 1),
+    ]
+
+    short = select_next_cheapest_hours([today], 99, "2026-01-15", 23)
+    assert [(r.delivery_date, r.hour) for r in short] == [
+        ("2026-01-15", 23),
+        ("2026-01-15", 24),
+    ]
+
+    assert select_next_cheapest_hours([today], 0, "2026-01-15", 14) == []
 
 
 if __name__ == "__main__":
