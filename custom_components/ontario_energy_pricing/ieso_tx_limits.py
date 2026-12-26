@@ -29,6 +29,7 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
+from zoneinfo import ZoneInfo
 
 import aiohttp
 
@@ -81,14 +82,32 @@ def _is_outage_induced(comments: str) -> bool:
     return "O/S" in comments.upper()
 
 
+# IESO publishes outage-limit windows as naive local (Eastern) wall-clock
+# stamps. Evaluating "active now" against a timezone-aware clock requires
+# normalizing both sides into the report timezone first.
+IESO_REPORT_TZ: Final = ZoneInfo("America/Toronto")
+
+
+def _as_report_tz(value: datetime) -> datetime:
+    """Return *value* as an aware America/Toronto timestamp.
+
+    Naive feed stamps are IESO local wall-clock time, so the report timezone
+    is attached to them; already-aware values are converted into it.
+    """
+    if value.tzinfo is None:
+        return value.replace(tzinfo=IESO_REPORT_TZ)
+    return value.astimezone(IESO_REPORT_TZ)
+
+
 def _is_active_now(start_str: str, end_str: str, now: datetime) -> bool:
     """Check if a limit's date range covers *now*."""
     try:
-        start = datetime.fromisoformat(start_str.strip())
-        end = datetime.fromisoformat(end_str.strip())
+        start = _as_report_tz(datetime.fromisoformat(start_str.strip()))
+        end = _as_report_tz(datetime.fromisoformat(end_str.strip()))
+        reference = _as_report_tz(now)
     except (ValueError, TypeError):
         return False
-    return start <= now <= end
+    return start <= reference <= end
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,7 +158,7 @@ class IESOTxLimitsClient:
         Both feeds are required: a fetch or parse failure is propagated so the
         coordinator can keep its previous snapshot instead of seeing an empty one.
         """
-        now = datetime.now()
+        now = datetime.now(IESO_REPORT_TZ)
         seen: set[tuple] = set()
         limits: list[IESOTxLimit] = []
 

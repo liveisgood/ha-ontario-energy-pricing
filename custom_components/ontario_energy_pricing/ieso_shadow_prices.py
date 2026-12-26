@@ -89,13 +89,6 @@ class IESOShadowPricesData:
                 max_price = max(max_price, hour_data.max_price())
         return max_price
 
-    def get_current_hour_shadow_price(self) -> float:
-        """Get max shadow price for the current hour (approximate)."""
-        current_hour = datetime.now().hour
-        # IESO hours are 1-24
-        ieso_hour = current_hour if current_hour > 0 else 24
-        return self.get_max_shadow_price(ieso_hour)
-
 
 class IESOShadowPricesClient:
     """Client for fetching IESO Real-Time Constraints Shadow Prices."""

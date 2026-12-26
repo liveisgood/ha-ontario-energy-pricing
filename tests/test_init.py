@@ -6,12 +6,21 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
+import custom_components.ontario_energy_pricing as integration
 from custom_components.ontario_energy_pricing import (
     async_setup_entry,
     async_unload_entry,
 )
-from custom_components.ontario_energy_pricing.const import DOMAIN
+from custom_components.ontario_energy_pricing.const import (
+    CONF_ADMIN_FEE,
+    CONF_CHEAPEST_WINDOWS,
+    CONF_LOCATION,
+    CONF_WINDOW_HOURS,
+    DOMAIN,
+)
 from custom_components.ontario_energy_pricing.coordinator import (
     OntarioEnergyPricingCoordinator,
 )
@@ -92,3 +101,59 @@ async def test_async_unload_entry_success(mock_hass, mock_config_entry) -> None:
         mock_unload.assert_called_once_with(
             mock_config_entry, [Platform.SENSOR, Platform.BINARY_SENSOR]
         )
+
+
+@pytest.mark.asyncio
+async def test_async_migrate_entry_moves_legacy_data_to_options(
+    hass: HomeAssistant,
+) -> None:
+    """A v1 data-only entry moves its settings into options."""
+    window = {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        data={
+            CONF_ADMIN_FEE: 1.45,
+            CONF_LOCATION: "oakville",
+            CONF_CHEAPEST_WINDOWS: [window],
+        },
+        options={},
+    )
+    entry.add_to_hass(hass)
+
+    assert await integration.async_migrate_entry(hass, entry) is True
+
+    assert entry.version == 2
+    assert entry.options[CONF_ADMIN_FEE] == 1.45
+    assert entry.options[CONF_LOCATION] == "oakville"
+    assert entry.options[CONF_CHEAPEST_WINDOWS] == [window]
+
+
+@pytest.mark.asyncio
+async def test_async_migrate_entry_preserves_existing_options(
+    hass: HomeAssistant,
+) -> None:
+    """Options already present win over legacy data values."""
+    window = {"name": "Evening", CONF_WINDOW_HOURS: 4}
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=1,
+        data={
+            CONF_ADMIN_FEE: 1.45,
+            CONF_LOCATION: "oakville",
+            CONF_CHEAPEST_WINDOWS: [window],
+        },
+        options={
+            CONF_ADMIN_FEE: 2.75,
+            CONF_LOCATION: "oakville",
+            CONF_CHEAPEST_WINDOWS: [],
+        },
+    )
+    entry.add_to_hass(hass)
+
+    assert await integration.async_migrate_entry(hass, entry) is True
+
+    assert entry.version == 2
+    assert entry.options[CONF_ADMIN_FEE] == 2.75
+    assert entry.options[CONF_LOCATION] == "oakville"
+    assert entry.options[CONF_CHEAPEST_WINDOWS] == []

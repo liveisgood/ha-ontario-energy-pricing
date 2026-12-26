@@ -6,6 +6,7 @@ Real feed format: CSV with columns Date,Hour,Interval,Ontario Demand,NORTHWEST,N
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
@@ -34,6 +35,35 @@ IESO_ZONE_COLUMNS: Final = [
     "WEST",
 ]
 
+# " CREATED AT YYYY/MM/DD HH:MM:SS " metadata line; both dash and slash
+# date separators occur in the wild, so accept either.
+_CREATED_AT_PATTERN: Final = re.compile(
+    r"^\s*CREATED\s+AT\s+(\d{4})[-/](\d{1,2})[-/](\d{1,2})"
+    r"\s+(\d{1,2}):(\d{2})(?::(\d{2}))?",
+    re.IGNORECASE,
+)
+
+
+def _parse_created_at(lines: list[str]) -> datetime | None:
+    """Extract the feed creation timestamp from the CSV header lines."""
+    for line in lines[:6]:
+        match = _CREATED_AT_PATTERN.match(line.strip())
+        if match is None:
+            continue
+        year, month, day, hour, minute, second = match.groups()
+        try:
+            return datetime(
+                int(year),
+                int(month),
+                int(day),
+                int(hour),
+                int(minute),
+                int(second) if second else 0,
+            )
+        except ValueError:
+            return None
+    return None
+
 
 @dataclass(frozen=True, slots=True)
 class IESODemandZoneData:
@@ -49,6 +79,8 @@ class IESODemandZonalData:
     """Complete demand zonal data."""
 
     demand_data: list[IESODemandZoneData] = field(default_factory=list)
+    # Wall-clock time the IESO report was generated (" CREATED AT ..." line).
+    created_at: datetime | None = None
 
     def get_demand_by_zone(self, zone: str) -> list[IESODemandZoneData]:
         """Get demand data for a specific zone."""
@@ -109,8 +141,9 @@ class IESODemandZonalClient:
         demand_data: list[IESODemandZoneData] = []
 
         lines = csv_content.strip().split("\n")
+        created_at = _parse_created_at(lines)
         if len(lines) < 5:  # Need at least 4 header lines + 1 data row
-            return IESODemandZonalData(demand_data=demand_data)
+            return IESODemandZonalData(demand_data=demand_data, created_at=created_at)
 
         # Line 3 is the CSV column header
         header_line = lines[3].strip().replace("\r", "")
@@ -125,7 +158,7 @@ class IESODemandZonalClient:
                 zone_column_indices[col_upper] = idx
 
         if not zone_column_indices:
-            return IESODemandZonalData(demand_data=demand_data)
+            return IESODemandZonalData(demand_data=demand_data, created_at=created_at)
 
         max_col = max(zone_column_indices.values())
 
@@ -150,7 +183,7 @@ class IESODemandZonalClient:
             break
 
         if latest_parts is None:
-            return IESODemandZonalData(demand_data=demand_data)
+            return IESODemandZonalData(demand_data=demand_data, created_at=created_at)
 
         date_str = latest_parts[0]
         hour = int(latest_parts[1])
@@ -186,4 +219,4 @@ class IESODemandZonalClient:
                 )
             )
 
-        return IESODemandZonalData(demand_data=demand_data)
+        return IESODemandZonalData(demand_data=demand_data, created_at=created_at)

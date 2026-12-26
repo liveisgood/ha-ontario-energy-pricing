@@ -1,12 +1,16 @@
 """Shared HTTP helpers for IESO clients.
 
 Centralizes bounded retry with short exponential backoff for transient
-network failures so every IESO feed client behaves consistently.
+network failures so every IESO feed client behaves consistently, and adds
+conditional GET support (ETag / Last-Modified validators) so unchanged
+IESO feeds answer ``304 Not Modified`` instead of resending payloads.
 """
 
 from __future__ import annotations
 
 import asyncio
+import weakref
+from collections.abc import Mapping
 from typing import Any, Final
 
 import aiohttp
@@ -21,6 +25,29 @@ DEFAULT_BACKOFF_BASE: Final = 1.0
 # ``asyncio.TimeoutError`` and ``OSError`` cover timeouts and connection
 # resets/refusals.
 TRANSIENT_ERRORS: Final = (aiohttp.ClientError, asyncio.TimeoutError, OSError)
+
+# Conditional-GET state keyed by the HTTP session via weak references:
+# ``{url: (etag, last_modified, body)}``. The cache lives and dies with the
+# aiohttp session, so validators never leak across sessions or restarts,
+# and only one cached body per URL is ever held in memory.
+_ConditionalEntry = tuple[str | None, str | None, str]
+_CONDITIONAL_CACHE: Final[
+    weakref.WeakKeyDictionary[Any, dict[str, _ConditionalEntry]]
+] = weakref.WeakKeyDictionary()
+
+
+def _conditional_cache_for(session: Any) -> dict[str, _ConditionalEntry]:
+    """Return (creating if needed) the validator cache for ``session``."""
+    cache = _CONDITIONAL_CACHE.get(session)
+    if cache is None:
+        cache = {}
+        try:
+            _CONDITIONAL_CACHE[session] = cache
+        except TypeError:
+            # Session does not support weak references: fall back to an
+            # ephemeral cache so conditional requests stay inactive.
+            pass
+    return cache
 
 
 def is_transient_error(err: BaseException) -> bool:
@@ -68,18 +95,60 @@ async def fetch_text(
 
     ``timeout`` is passed through to ``session.get``; ``total_timeout`` wraps
     the whole request in ``asyncio.timeout``.
+
+    Conditional GET: once a URL has answered with an ``ETag`` or
+    ``Last-Modified`` header, later fetches of the same URL send them as
+    ``If-None-Match`` / ``If-Modified-Since``. On ``304 Not Modified`` the
+    cached body from the previous successful fetch is returned directly,
+    so no payload is downloaded and ``response.text()`` is never called.
+    Caller-supplied ``headers`` always win over the conditional ones.
     """
     attempts = max(1, max_attempts)
+    cache = _conditional_cache_for(session)
+
     request_kwargs: dict[str, Any] = {}
     if timeout is not None:
         request_kwargs["timeout"] = timeout
+    merged_headers: dict[str, str] = {}
+    cached = cache.get(url)
+    if cached is not None:
+        etag, last_modified, _cached_body = cached
+        if etag is not None:
+            merged_headers["If-None-Match"] = etag
+        if last_modified is not None:
+            merged_headers["If-Modified-Since"] = last_modified
     if headers is not None:
-        request_kwargs["headers"] = headers
+        merged_headers.update(headers)
+    if merged_headers:
+        request_kwargs["headers"] = merged_headers
 
     async def _do_request() -> str:
         async with session.get(url, **request_kwargs) as response:
+            if getattr(response, "status", 200) == 304:
+                # Server confirmed the cached body is still current:
+                # reuse it without downloading or reading any content.
+                current = cache.get(url)
+                if current is not None:
+                    return current[2]
             response.raise_for_status()
-            return await response.text()
+            text = await response.text()
+            # Only real header mappings are inspected: exotic mocks stay
+            # untouched so they cannot misbehave, and aiohttp's CIMultiDict
+            # (a Mapping) is covered.
+            response_headers = getattr(response, "headers", None)
+            if isinstance(response_headers, Mapping):
+                next_etag = response_headers.get("ETag")
+                next_last_modified = response_headers.get("Last-Modified")
+                if not isinstance(next_etag, str):
+                    next_etag = None
+                if not isinstance(next_last_modified, str):
+                    next_last_modified = None
+                if next_etag is not None or next_last_modified is not None:
+                    cache[url] = (next_etag, next_last_modified, text)
+                else:
+                    # No validators delivered: stop sending stale ones later.
+                    cache.pop(url, None)
+            return text
 
     for attempt in range(attempts):
         try:

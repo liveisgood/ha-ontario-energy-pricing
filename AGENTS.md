@@ -30,7 +30,7 @@ ruff format --check .
 PYTHONDONTWRITEBYTECODE=1 python -m pytest tests/ -q
 ```
 
-Expected baseline on the current code in the full test environment: 409 passed, 0 failed, 0 errors. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite and Ruff checks run in `.github/workflows/tests.yml` on Python 3.12. Ruff is pinned in `tests/requirements-test.txt` so CI uses a known ruleset.
+Expected baseline on the current code in the full test environment: 482 passed, 0 failed, 0 errors. `tests/requirements-test.txt` pins `pycares<4.9` because 4.9+ starts a background channel-shutdown thread that the pytest-homeassistant cleanup check flags. The same suite and Ruff checks run in `.github/workflows/tests.yml` on Python 3.12. Ruff is pinned in `tests/requirements-test.txt` so CI uses a known ruleset.
 
 The old minimal Home Assistant stub outside the repository is no longer sufficient to collect or run the full suite: `tests/test_config_flow.py` imports real-HA `InvalidData` and needs the `hass` fixture, and the sensor metadata tests use `native_unit_of_measurement`. Do not add fake fixtures to make flow tests pass. Report the exact command and result; do not claim a passing suite when errors remain. `mypy.ini` exists, but a local mypy run is only valid if mypy is actually installed and you ran it.
 
@@ -38,7 +38,7 @@ The old minimal Home Assistant stub outside the repository is no longer sufficie
 
 - The sensor metadata matrix in `tests/test_entity_metadata.py` must be updated whenever sensor or binary sensor metadata changes.
 - Price sensors use `¢/kWh` with the measurement state class and no device class.
-- Grid-condition sensors subclass `OntarioGridDataSensor` rather than the price base class and declare their own unit, display precision, icon, and optional device class. Only the MW demand and outage-capacity sensors use `SensorDeviceClass.POWER`.
+- Grid-condition sensors subclass `OntarioGridDataSensor` rather than the price base class and declare their own unit, display precision, icon, and optional device class. Only the MW demand sensors use `SensorDeviceClass.POWER`.
 - Binary sensors use `BinarySensorDeviceClass.PROBLEM` only for genuine problem alerts.
 - Binary sensors currently override `name` with literal English text to keep entity IDs stable. Do not remove those overrides casually; it needs an entity registry migration first, and `quality_scale.yaml` records this as an open item.
 - Sensor unique IDs use their `translation_key`. Cheapest-hours binary sensors include the configured window name in their unique ID.
@@ -53,4 +53,4 @@ The old minimal Home Assistant stub outside the repository is no longer sufficie
 - There is no dedicated price-threshold binary sensor; users combine `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger.
 - The integration is a single config entry. One location maps to one IESO zone.
 - The total rate includes LMP, Global Adjustment, and the configured admin fee only. Taxes, delivery, and other bill charges are excluded.
-- Cheapest-hours sensors follow today's predispatch forecast and update when the forecast updates.
+- Cheapest-hours sensors select the next-N cheapest hours across today's predispatch and tomorrow's day-ahead forecast, timezone-aware against Home Assistant's configured timezone, skipping elapsed hours. They expose `selected_hours`, `cheapest_windows`, and `next_window_start`/`next_window_end` attributes and update when either forecast updates. Unique IDs stay `ontario_energy_pricing_cheapest_hours_{name}` with literal English names.

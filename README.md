@@ -8,11 +8,11 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 
 ## What you get
 
-- Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh
+- Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh, plus a CAD/kWh total-rate sibling for the Home Assistant Energy Dashboard
 - A location-to-IESO-zone mapping for cities across Ontario
 - Today's predispatch price forecast and tomorrow's day-ahead forecast
-- Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, outage count, and outage capacity impact
-- Binary sensors that switch on during the cheapest N hours of today's forecast
+- Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, and outage count
+- Binary sensors that switch on during the next-N cheapest hours across today's and tomorrow's forecasts
 - Advisory binary sensors for negative prices, grid stress, transmission outages, congestion, intertie spreads, and unusual demand
 - Configurable advisory thresholds for the grid-stress, congestion, intertie-arbitrage, and demand-anomaly signals
 - Local polling with no cloud account and no API key
@@ -55,7 +55,6 @@ The **Configure** flow also exposes the thresholds behind the advisory binary se
 
 | Option | Default | Range | Affects |
 | --- | --- | --- | --- |
-| Outage Capacity Threshold | 500 MW | 0-10000 MW | Grid Stressed |
 | Outage Count Threshold | 5 | 0-100 | Grid Stressed |
 | Average Shadow Price Threshold | 10 $/MWh | 0-1000 $/MWh | Grid Stressed, Congestion Pricing |
 | Maximum Shadow Price Threshold | 20 $/MWh | 0-1000 $/MWh | Congestion Pricing |
@@ -76,10 +75,15 @@ Sensor entity IDs below are the IDs you get on a fresh install. Older installs c
 | `sensor.hour_average_lmp` | Hour Average LMP | Average LMP for the current delivery hour. |
 | `sensor.global_adjustment` | Global Adjustment | Current trade-month Global Adjustment in ¢/kWh. Attribute: `trade_month`. |
 | `sensor.total_rate` | Total Rate | LMP + Global Adjustment + admin fee in ¢/kWh. Attributes: `lmp_rate`, `ga_rate`, `admin_fee`. |
+| `sensor.total_rate_cad_kwh` | Total Rate (CAD/kWh) | The same total rate in CAD/kWh (`total_rate` divided by 100), for the Home Assistant Energy Dashboard. |
 | `sensor.forecast_today` | Forecast Today | Average predispatch price for today in ¢/kWh. Attributes include minimum and maximum price hours, and the cheapest 4, 8, and 16 hours. |
 | `sensor.forecast_tomorrow` | Forecast Tomorrow | Average day-ahead price for tomorrow in ¢/kWh. Attributes follow the same shape as today's forecast. |
 
-All price sensors use `¢/kWh`, the measurement state class, and two decimal places. They deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency.
+All price sensors use the measurement state class and deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency. The ¢/kWh sensors use two decimal places; the CAD/kWh sibling uses four decimal places to keep cent-level resolution (0.0001 CAD/kWh = 0.01 ¢/kWh).
+
+### Energy Dashboard
+
+Select `sensor.total_rate_cad_kwh` as the **Entity with current price** for your electricity grid source. It reports CAD/kWh with the measurement state class and no device class, which the Energy Dashboard accepts as an energy-price unit. Do not use `sensor.total_rate` there: its numeric value is in cents, and the Energy Dashboard reads the value as currency per kWh, which makes calculated costs 100 times too high.
 
 ### Grid-condition sensors
 
@@ -96,17 +100,16 @@ These sensors expose the supplementary IESO feeds that also drive the advisory b
 | `sensor.total_demand` | Total Demand | Total Ontario demand summed across IESO zones in MW. Attributes: `zone_count`, `demand_by_zone`, `interval_timestamp`. |
 | `sensor.zonal_demand` | Zonal Demand | Latest demand for the configured zone in MW. Attributes: `zone`, `interval_timestamp`; falls back to `available_zones` when the zone is missing from the feed. |
 | `sensor.outage_count` | Outage Count | Number of active IESO transmission outages. Attributes: `total_outages`, `zone`, `zone_outage_count`. |
-| `sensor.outage_capacity_impact` | Outage Capacity Impact | Total transmission outage capacity impact in MW. Attributes: `zone`, `zone_capacity_impact_mw`, `total_outages`. |
 
-The grid-condition sensors declare their own units and display precision: %, gCO2/kWh, $/MWh, MW, or a unitless count. `total_demand`, `zonal_demand`, and `outage_capacity_impact` use the `power` device class; the other grid-condition sensors have no device class.
+The grid-condition sensors declare their own units and display precision: %, gCO2/kWh, $/MWh, MW, or a unitless count. `total_demand` and `zonal_demand` use the `power` device class; the other grid-condition sensors have no device class.
 
 ## Binary sensors
 
 | Entity ID | Default name | Turns on when |
 | --- | --- | --- |
-| `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured cheapest hours in today's predispatch forecast. |
+| `binary_sensor.cheapest_hours_<name>` | Cheapest Hours: `<name>` | The current hour is one of the configured next-N cheapest upcoming hours across today's predispatch and tomorrow's day-ahead forecasts, skipping hours that have already elapsed. |
 | `binary_sensor.negative_price` | Negative Price | Current LMP is below zero. |
-| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-capacity, outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
+| `binary_sensor.grid_stressed_high_prices_likely` | Grid Stressed (High Prices Likely) | A combination of fuel mix, carbon, renewable, price-trend, or configured outage-count, shadow-price, or intertie-spread signals suggests tight supply. |
 | `binary_sensor.transmission_outage_risk` | Transmission Outage Risk | Transmission limits or internal zonal constraints indicate an elevated outage risk. Intertie constraints are reported in attributes but do not turn this sensor on by themselves. |
 | `binary_sensor.congestion_pricing` | Congestion Pricing | Shadow prices exceed the configured average or maximum threshold, or binding constraints exceed their configured threshold. |
 | `binary_sensor.intertie_arbitrage_opportunity` | Intertie Arbitrage Opportunity | The intertie price spread exceeds the configured arbitrage spread threshold. |
@@ -125,8 +128,10 @@ A cheapest-hours window is a named load and a number of hours between 1 and 24. 
 
 - Add a window from the initial setup flow or from **Configure** on the integration card.
 - Window names must be unique.
-- The sensor looks at today's predispatch forecast, picks the cheapest N hours, and turns on while the current hour is in that set.
-- When the forecast updates, the selected hours can move. The sensor follows the latest forecast rather than locking in a morning selection.
+- The sensor rolls forward continuously: it picks the next-N cheapest hours across today's predispatch and tomorrow's day-ahead forecast, skips hours that have already elapsed in Home Assistant's timezone, and turns on while the current hour is in that set.
+- A day-ahead report whose delivery date is not local tomorrow is ignored until it is fresh; the sensor stays unknown only while today's forecast itself is missing or stale.
+- Attributes expose the selection: `selected_hours` (delivery date, hour, and price per selected hour), `cheapest_windows`, and `next_window_start` / `next_window_end` for the upcoming window.
+- When either forecast updates, the selected hours can move. The sensor follows the latest forecast rather than locking in a morning selection.
 
 There is no dedicated price-threshold binary sensor. Use `sensor.current_lmp` or `sensor.total_rate` with a `numeric_state` trigger when you want to switch at a specific price.
 
@@ -176,7 +181,7 @@ All data comes from public IESO report files. There is no reserve feed. Fuel mix
 | Day-ahead | Tomorrow's forecast | Updated hourly |
 | Generator output | Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
 | Shadow prices | Shadow Price Max, Shadow Price Avg, Binding Constraints, congestion, and grid stress | Polled with the coordinator |
-| Transmission outages | Outage Count, Outage Capacity Impact, transmission outage risk, and grid stress | Polled with the coordinator |
+| Transmission outages | Outage Count, transmission outage risk, and grid stress | Polled with the coordinator |
 | Transmission limits | Transmission outage risk | Polled with the coordinator |
 | Intertie LMP | Intertie LMP, intertie arbitrage, and grid stress | Polled with the coordinator |
 | Zonal demand | Total Demand, Zonal Demand, and demand anomaly | Polled with the coordinator |

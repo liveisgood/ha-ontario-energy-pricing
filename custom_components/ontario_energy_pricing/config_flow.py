@@ -43,6 +43,19 @@ RECONFIGURE_SCHEMA: Final = vol.Schema(
     }
 )
 
+ADD_WINDOW_SCHEMA: Final = vol.Schema(
+    {
+        vol.Required("name"): str,
+        vol.Required(CONF_WINDOW_HOURS, default=DEFAULT_WINDOW_HOURS): vol.All(
+            vol.Coerce(int),
+            vol.Range(min=MIN_WINDOW_HOURS, max=MAX_WINDOW_HOURS),
+        ),
+    }
+)
+REMOVE_WINDOW_SCHEMA: Final = vol.Schema(
+    {vol.Required("confirm_remove", default=True): bool}
+)
+
 
 def build_threshold_schema_fields(
     current: Mapping[str, Any] | None = None,
@@ -62,13 +75,14 @@ def build_threshold_schema_fields(
 class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Ontario Energy Pricing."""
 
-    VERSION = 1
+    VERSION = 2
 
     def __init__(self) -> None:
         """Initialize the config flow."""
         self._admin_fee: float = 0.0
         self._location: str | None = None
         self._windows: list[dict[str, Any]] = []
+        self._remove_target: str | None = None
 
         LOGGER.debug(
             "[CONFIG_FLOW] __init__ called, flow_id=%s",
@@ -175,6 +189,7 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
                 result = self.async_create_entry(
                     title=f"Ontario Energy Pricing - {self._location}",
                     data=new_options,
+                    options=new_options,
                 )
                 LOGGER.debug(
                     "[CONFIG_FLOW] Entry created successfully: version=%s, entry_id=%s",
@@ -239,6 +254,49 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
             "or select one to remove."
         )
 
+    async def async_step_add_window(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Add a cheapest-hours window during initial setup."""
+        errors: dict[str, str] = {}
+
+        if user_input is not None:
+            window_name = user_input.get("name", "").strip()
+            window_hours = user_input.get(CONF_WINDOW_HOURS, DEFAULT_WINDOW_HOURS)
+
+            if not window_name:
+                errors["name"] = "name_required"
+            elif any(w.get("name") == window_name for w in self._windows):
+                errors["name"] = "name_duplicate"
+            else:
+                self._windows.append(
+                    {"name": window_name, CONF_WINDOW_HOURS: window_hours}
+                )
+                return await self.async_step_setup_windows()
+
+        return self.async_show_form(
+            step_id="add_window",
+            data_schema=ADD_WINDOW_SCHEMA,
+            errors=errors,
+        )
+
+    async def async_step_remove_window(
+        self, user_input: dict[str, Any] | None = None
+    ) -> FlowResult:
+        """Confirm removal of a cheapest-hours window during initial setup."""
+        target = self._remove_target or ""
+
+        if user_input is not None and user_input.get("confirm_remove"):
+            self._windows = [w for w in self._windows if w.get("name") != target]
+            self._remove_target = None
+            return await self.async_step_setup_windows()
+
+        return self.async_show_form(
+            step_id="remove_window",
+            data_schema=REMOVE_WINDOW_SCHEMA,
+            description_placeholders={"name": target},
+        )
+
     async def async_step_reconfigure(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
@@ -276,17 +334,31 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors=errors,
                 )
 
+            new_options = dict(entry.options)
+            if (
+                CONF_CHEAPEST_WINDOWS not in new_options
+                and CONF_CHEAPEST_WINDOWS in entry.data
+            ):
+                new_options[CONF_CHEAPEST_WINDOWS] = entry.data[CONF_CHEAPEST_WINDOWS]
+            new_options[CONF_ADMIN_FEE] = admin_fee
+            new_options[CONF_LOCATION] = location
+
             return self.async_update_reload_and_abort(
                 entry,
                 data_updates={
                     CONF_ADMIN_FEE: admin_fee,
                     CONF_LOCATION: location,
                 },
+                options=new_options,
             )
 
         # Pre-fill with current values
-        current_fee = entry.data.get(CONF_ADMIN_FEE, 0.0)
-        current_location = entry.data.get(CONF_LOCATION, "")
+        current_fee = entry.options.get(
+            CONF_ADMIN_FEE, entry.data.get(CONF_ADMIN_FEE, 0.0)
+        )
+        current_location = entry.options.get(
+            CONF_LOCATION, entry.data.get(CONF_LOCATION, "")
+        )
 
         LOGGER.debug(
             "[CONFIG_FLOW] Reconfigure: showing form, current fee=%s, location=%s",
@@ -320,8 +392,20 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         self._config_entry = config_entry
         # Work with a mutable copy of the cheapest windows list
         self._windows: list[dict[str, Any]] = list(
-            config_entry.options.get(CONF_CHEAPEST_WINDOWS, [])
+            config_entry.options.get(
+                CONF_CHEAPEST_WINDOWS,
+                config_entry.data.get(CONF_CHEAPEST_WINDOWS, []),
+            )
         )
+        self._admin_fee: float = float(
+            config_entry.options.get(
+                CONF_ADMIN_FEE, config_entry.data.get(CONF_ADMIN_FEE, 0.0)
+            )
+        )
+        self._location: str = config_entry.options.get(
+            CONF_LOCATION, config_entry.data.get(CONF_LOCATION, "")
+        )
+        self._remove_target: str | None = None
         # Resolve configurable thresholds with backward-compatible defaults
         self._thresholds: dict[str, float | int] = resolve_thresholds(
             config_entry.options
@@ -340,19 +424,14 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         LOGGER.debug("[OPTIONS_FLOW] async_step_init called, user_input=%s", user_input)
 
         if user_input is not None:
+            self._admin_fee = float(user_input[CONF_ADMIN_FEE])
+            self._location = user_input[CONF_LOCATION]
             # Preserve configured thresholds (fill defaults when omitted)
             thresholds = {
                 key: user_input.get(key, self._thresholds[key])
                 for key in THRESHOLD_DEFAULTS
             }
             self._thresholds = resolve_thresholds(thresholds)
-            # Save admin fee, location and thresholds, then check actions
-            new_options = {
-                CONF_ADMIN_FEE: user_input[CONF_ADMIN_FEE],
-                CONF_LOCATION: user_input[CONF_LOCATION],
-                CONF_CHEAPEST_WINDOWS: self._windows,
-                **self._thresholds,
-            }
 
             # If user clicked "add", go to add step
             if user_input.get("add_window"):
@@ -362,6 +441,13 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
             if user_input.get("remove_window"):
                 self._remove_target = user_input["remove_window"]
                 return await self.async_step_remove_window()
+
+            new_options = {
+                CONF_ADMIN_FEE: self._admin_fee,
+                CONF_LOCATION: self._location,
+                CONF_CHEAPEST_WINDOWS: self._windows,
+                **self._thresholds,
+            }
 
             LOGGER.debug(
                 "[OPTIONS_FLOW] Creating options entry with data=%s", new_options
@@ -378,14 +464,8 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
                 )
                 raise
 
-        current_fee = self._config_entry.options.get(
-            CONF_ADMIN_FEE,
-            self._config_entry.data.get(CONF_ADMIN_FEE, 0.0),
-        )
-        current_location = self._config_entry.options.get(
-            CONF_LOCATION,
-            self._config_entry.data.get(CONF_LOCATION, ""),
-        )
+        current_fee = self._admin_fee
+        current_location = self._location
 
         # Build description showing existing windows
         if self._windows:
@@ -464,22 +544,9 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
                 # Go back to init to save or add more
                 return await self.async_step_init()
 
-        schema = vol.Schema(
-            {
-                vol.Required("name"): str,
-                vol.Required(
-                    CONF_WINDOW_HOURS,
-                    default=DEFAULT_WINDOW_HOURS,
-                ): vol.All(
-                    vol.Coerce(int),
-                    vol.Range(min=MIN_WINDOW_HOURS, max=MAX_WINDOW_HOURS),
-                ),
-            }
-        )
-
         return self.async_show_form(
             step_id="add_window",
-            data_schema=schema,
+            data_schema=ADD_WINDOW_SCHEMA,
             errors=errors,
         )
 
@@ -497,8 +564,6 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
 
         return self.async_show_form(
             step_id="remove_window",
-            data_schema=vol.Schema(
-                {vol.Required("confirm_remove", default=True): bool}
-            ),
+            data_schema=REMOVE_WINDOW_SCHEMA,
             description_placeholders={"name": target},
         )

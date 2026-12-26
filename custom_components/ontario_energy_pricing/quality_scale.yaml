@@ -8,13 +8,13 @@ rules:
     comment: 270 second polling interval for LMP (5-min data, updates hourly)
   brands:
     status: done
-    comment: Brand icon created in brand/icon.png, needs submission to home-assistant/brands repo
+    comment: Brand icons included in custom_components/ontario_energy_pricing/brand (icon.png and icon@2x.png)
   common-modules:
     status: done
     comment: Coordinator pattern; each IESO feed client lives in its own ieso_*.py module
   config-flow-test-coverage:
     status: done
-    comment: 100% test coverage for config flow
+    comment: Tests cover initial setup, window add/remove, options, reconfigure, and legacy migration
   config-flow:
     status: done
     comment: Full config flow with options flow, reconfigure step, and unique ID
@@ -23,7 +23,7 @@ rules:
     comment: Config and options flow fields have non-empty data_description entries in both strings.json and translations/en.json, enforced by tests/test_translations.py
   data_entry:
     status: done
-    comment: Uses ConfigEntry.data for location and admin_fee
+    comment: Settings live in ConfigEntry.options (data fallback for legacy entries); v1 data-only entries migrate in async_migrate_entry
   dependency-transparency:
     status: done
     comment: No external requirements - uses bundled HA dependencies (aiohttp, voluptuous)
@@ -166,5 +166,5 @@ rules:
     status: done
     comment: Uses async_get_clientsession for shared session
   strict-typing:
-    status: done
-    comment: Fully type annotated with TYPE_CHECKING blocks, strict mypy enabled via mypy.ini
+    status: todo
+    comment: Type annotations with TYPE_CHECKING blocks are present and mypy.ini sets strict=true, but mypy is not installed in the test environment and has never been run; strict typing is unverified

@@ -170,7 +170,6 @@ def test_hyphen_and_extra_whitespace_normalization():
 
 
 THRESHOLD_KEY_TO_DEFAULT = {
-    "CONF_OUTAGE_CAPACITY_THRESHOLD": "DEFAULT_OUTAGE_CAPACITY_THRESHOLD",
     "CONF_OUTAGE_COUNT_THRESHOLD": "DEFAULT_OUTAGE_COUNT_THRESHOLD",
     "CONF_SHADOW_PRICE_AVERAGE_THRESHOLD": "DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD",
     "CONF_SHADOW_PRICE_MAX_THRESHOLD": "DEFAULT_SHADOW_PRICE_MAX_THRESHOLD",
@@ -181,7 +180,6 @@ THRESHOLD_KEY_TO_DEFAULT = {
 }
 
 EXPECTED_THRESHOLD_OPTION_KEYS = {
-    "CONF_OUTAGE_CAPACITY_THRESHOLD": "outage_capacity_threshold",
     "CONF_OUTAGE_COUNT_THRESHOLD": "outage_count_threshold",
     "CONF_SHADOW_PRICE_AVERAGE_THRESHOLD": "shadow_price_average_threshold",
     "CONF_SHADOW_PRICE_MAX_THRESHOLD": "shadow_price_max_threshold",
@@ -232,10 +230,10 @@ def test_resolve_thresholds_uses_configured_values():
     """Configured option values override the defaults and keep their types."""
     resolve_thresholds = namespace["resolve_thresholds"]
     options = {key: 1 for key in namespace["THRESHOLD_DEFAULTS"]}
-    options["outage_capacity_threshold"] = 750.0
+    options["shadow_price_average_threshold"] = 72.5
     options["demand_history_size"] = 36
     resolved = resolve_thresholds(options)
-    assert resolved["outage_capacity_threshold"] == 750.0
+    assert resolved["shadow_price_average_threshold"] == 72.5
     assert resolved["demand_history_size"] == 36
     assert isinstance(resolved["demand_history_size"], int)
     assert resolved["outage_count_threshold"] == 1
@@ -247,18 +245,30 @@ def test_resolve_thresholds_rejects_invalid_values():
     defaults = namespace["THRESHOLD_DEFAULTS"]
     resolved = resolve_thresholds(
         {
-            "outage_capacity_threshold": -5.0,
+            "shadow_price_average_threshold": -5.0,
             "arbitrage_spread_threshold": "not-a-number",
             "demand_history_size": 1,
         }
     )
     assert (
-        resolved["outage_capacity_threshold"] == defaults["outage_capacity_threshold"]
+        resolved["shadow_price_average_threshold"]
+        == defaults["shadow_price_average_threshold"]
     )
     assert (
         resolved["arbitrage_spread_threshold"] == defaults["arbitrage_spread_threshold"]
     )
     assert resolved["demand_history_size"] == defaults["demand_history_size"]
+
+
+def test_outage_capacity_option_is_removed():
+    """The dead capacity option must not resurface (P1 fake-capacity cleanup)."""
+    for name in (
+        "CONF_OUTAGE_CAPACITY_THRESHOLD",
+        "DEFAULT_OUTAGE_CAPACITY_THRESHOLD",
+        "MIN_OUTAGE_CAPACITY_THRESHOLD",
+        "MAX_OUTAGE_CAPACITY_THRESHOLD",
+    ):
+        assert name not in namespace, f"{name} resurfaced in const.py"
 
 
 if __name__ == "__main__":
@@ -291,3 +301,38 @@ if __name__ == "__main__":
     print("✅ test_hyphen_and_extra_whitespace_normalization passed")
 
     print("\n🎉 All tests passed!")
+
+
+FEED_UPDATE_CADENCES = namespace["FEED_UPDATE_CADENCES"]
+CADENCE_FAST = namespace["CADENCE_FAST"]
+
+
+def test_feed_update_cadences_are_positive_ints():
+    """Every per-feed cadence is a positive whole number of seconds."""
+    assert FEED_UPDATE_CADENCES, "cadence mapping must not be empty"
+    for feed, seconds in FEED_UPDATE_CADENCES.items():
+        assert isinstance(seconds, int), feed
+        assert seconds > 0, feed
+
+
+def test_fast_cadence_matches_legacy_update_interval():
+    """The fast (LMP/GA) cadence stays at the legacy UPDATE_INTERVAL_LMP."""
+    assert CADENCE_FAST == namespace["UPDATE_INTERVAL_LMP"] == 270
+    assert FEED_UPDATE_CADENCES["lmp"] == CADENCE_FAST
+    assert FEED_UPDATE_CADENCES["ga"] == CADENCE_FAST
+
+
+def test_slow_feeds_poll_less_often_than_fast_cadence():
+    """Best-effort feeds refresh far less often than the price feeds."""
+    slow = {
+        "predispatch",
+        "gen_output",
+        "shadow_prices",
+        "tx_limits",
+        "intertie_lmp",
+        "demand_zonal",
+        "tx_outages",
+    }
+    assert slow <= set(FEED_UPDATE_CADENCES)
+    for feed in slow:
+        assert FEED_UPDATE_CADENCES[feed] >= 900, feed

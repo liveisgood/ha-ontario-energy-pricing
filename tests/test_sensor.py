@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
+from custom_components.ontario_energy_pricing import sensor as sensor_module
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
     IESODemandZonalData,
     IESODemandZoneData,
@@ -40,7 +41,6 @@ from custom_components.ontario_energy_pricing.sensor import (
     OntarioGlobalAdjustmentSensor,
     OntarioHourAverageLMPSensor,
     OntarioIntertieLMPSensor,
-    OntarioOutageCapacityImpactSensor,
     OntarioOutageCountSensor,
     OntarioRenewablePercentageSensor,
     OntarioShadowPriceAvgSensor,
@@ -152,7 +152,7 @@ def _make_demand_data() -> IESODemandZonalData:
 def _make_outages_data() -> IESOTxOutagesData:
     """Build transmission outage data with mixed statuses and zones."""
 
-    def outage(name: str, zone: str, status: str, capacity_mw: float) -> IESOTxOutage:
+    def outage(name: str, zone: str, status: str) -> IESOTxOutage:
         return IESOTxOutage(
             equipment_name=name,
             equipment_type="Line",
@@ -163,17 +163,16 @@ def _make_outages_data() -> IESOTxOutagesData:
             end_time="18:00:00",
             status=status,
             reason="Scheduled",
-            capacity_mw=capacity_mw,
         )
 
     return IESOTxOutagesData(
         delivery_date="2026-04-12",
         created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
         outages=[
-            outage("FORT WILLIAM", "NORTHWEST", "IMPL", 150.0),
-            outage("TORONTO NORTH", "TORONTO", "IMPL", 80.0),
-            outage("TORONTO SOUTH", "TORONTO", "APPROVED", 40.0),
-            outage("OTTAWA EAST", "EAST", "IMPL", 20.0),
+            outage("FORT WILLIAM", "NORTHWEST", "IMPL"),
+            outage("TORONTO NORTH", "TORONTO", "IMPL"),
+            outage("TORONTO SOUTH", "TORONTO", "APPROVED"),
+            outage("OTTAWA EAST", "EAST", "IMPL"),
         ],
     )
 
@@ -293,6 +292,48 @@ class TestTotalRateSensor:
         """Test sensor has correct icon."""
         sensor = OntarioTotalRateSensor(mock_coordinator)
         assert sensor._attr_icon == "mdi:scale-balance"
+
+
+class TestTotalRateCADPerKwhSensor:
+    """Tests for the CAD/kWh total-rate sibling used by the Energy Dashboard."""
+
+    def test_sensor_value_is_total_rate_in_cad(self, mock_coordinator) -> None:
+        """Test the CAD value is the cents value divided by 100."""
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        # 5.241 + 6.0 + 1.45 = 12.691 ¢/kWh = 0.12691 CAD/kWh
+        assert sensor.native_value == pytest.approx(12.691 / 100)
+
+    def test_sensor_metadata(self, mock_coordinator) -> None:
+        """Test unit, state class, device class, precision and unique id."""
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        assert sensor.native_unit_of_measurement == "CAD/kWh"
+        assert sensor.device_class is None
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 4
+        assert sensor._attr_icon == "mdi:scale-balance"
+        assert sensor.translation_key == "total_rate_cad_per_kwh"
+        assert sensor.unique_id == "ontario_energy_pricing_total_rate_cad_per_kwh"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns None when coordinator data is missing."""
+        mock_coordinator.data = None
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        assert sensor.native_value is None
+
+    def test_energy_dashboard_accepts_price_unit(self, mock_coordinator) -> None:
+        """Test the unit matches the HA Energy Dashboard price-entity contract.
+
+        homeassistant/components/energy/validate.py validates a price entity's
+        unit with unit.endswith(ENERGY_PRICE_UNITS); the energy cost code then
+        reads the suffix after "/" as the usage unit.
+        """
+        from homeassistant.components.energy.validate import ENERGY_PRICE_UNITS
+
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        unit = sensor.native_unit_of_measurement
+        assert unit == "CAD/kWh"
+        assert unit.endswith(ENERGY_PRICE_UNITS)
+        assert unit.rpartition("/")[2] == "kWh"
 
 
 class TestSensorUnitConversion:
@@ -667,7 +708,7 @@ class TestZonalDemandSensor:
 
 
 class TestOutageSensors:
-    """Tests for transmission outage count and capacity impact sensors."""
+    """Tests for the transmission outage count sensor."""
 
     def test_outage_count_state_and_attributes(self, mock_coordinator) -> None:
         """Test sensor counts active outages and reports zone/total counts."""
@@ -686,32 +727,11 @@ class TestOutageSensors:
         assert sensor._attr_icon == "mdi:power-plug-off"
         assert sensor.unique_id == "ontario_energy_pricing_outage_count"
 
-    def test_outage_capacity_state_and_attributes(self, mock_coordinator) -> None:
-        """Test sensor sums outage capacity impact in MW."""
-        mock_coordinator.zone = "TORONTO"
-        mock_coordinator.data = replace(
-            mock_coordinator.data, tx_outages=_make_outages_data()
-        )
-        sensor = OntarioOutageCapacityImpactSensor(mock_coordinator)
-        assert sensor.native_value == 290.0
-        attrs = sensor.extra_state_attributes
-        assert attrs["zone"] == "TORONTO"
-        assert attrs["zone_capacity_impact_mw"] == 120.0
-        assert attrs["total_outages"] == 4
-        assert sensor.native_unit_of_measurement == "MW"
-        assert sensor.device_class == SensorDeviceClass.POWER
-        assert sensor._attr_suggested_display_precision == 1
-        assert sensor._attr_icon == "mdi:flash"
-        assert sensor.unique_id == "ontario_energy_pricing_outage_capacity_impact"
-
-    def test_sensors_missing_data(self, mock_coordinator) -> None:
-        """Test both outage sensors are empty without outage data."""
+    def test_outage_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test the outage sensor is empty without outage data."""
         count = OntarioOutageCountSensor(mock_coordinator)
-        capacity = OntarioOutageCapacityImpactSensor(mock_coordinator)
         assert count.native_value is None
         assert count.extra_state_attributes == {}
-        assert capacity.native_value is None
-        assert capacity.extra_state_attributes == {}
 
 
 @pytest.mark.asyncio
@@ -732,6 +752,7 @@ async def test_async_setup_entry_adds_all_sensors(
         OntarioHourAverageLMPSensor,
         OntarioGlobalAdjustmentSensor,
         OntarioTotalRateSensor,
+        sensor_module.OntarioTotalRateCADSensor,
         OntarioForecastTodaySensor,
         OntarioForecastTomorrowSensor,
         OntarioRenewablePercentageSensor,
@@ -743,14 +764,16 @@ async def test_async_setup_entry_adds_all_sensors(
         OntarioTotalDemandSensor,
         OntarioZonalDemandSensor,
         OntarioOutageCountSensor,
-        OntarioOutageCapacityImpactSensor,
     ]
     assert all(entity.coordinator is mock_coordinator for entity in added)
+    # The fake capacity-impact sensor must stay removed.
+    assert not hasattr(sensor_module, "OntarioOutageCapacityImpactSensor")
     assert {entity.unique_id for entity in added} == {
         "ontario_energy_pricing_current_lmp",
         "ontario_energy_pricing_hour_average_lmp",
         "ontario_energy_pricing_global_adjustment",
         "ontario_energy_pricing_total_rate",
+        "ontario_energy_pricing_total_rate_cad_per_kwh",
         "ontario_energy_pricing_forecast_today",
         "ontario_energy_pricing_forecast_tomorrow",
         "ontario_energy_pricing_renewable_percentage",
@@ -762,5 +785,85 @@ async def test_async_setup_entry_adds_all_sensors(
         "ontario_energy_pricing_total_demand",
         "ontario_energy_pricing_zonal_demand",
         "ontario_energy_pricing_outage_count",
-        "ontario_energy_pricing_outage_capacity_impact",
     }
+
+
+_FEED_STAMP = datetime(2026, 4, 12, 13, 0, tzinfo=UTC)
+
+
+class TestGridSensorFeedAgeAttributes:
+    """Grid value sensors expose their feed's last successful-fetch time."""
+
+    def test_renewable_and_carbon_expose_gen_output_age(self, mock_coordinator) -> None:
+        """Fuel-mix sensors report when the generator-output feed last updated."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            fuel_mix=_make_fuel_mix(),
+            feed_last_updated={"gen_output": _FEED_STAMP},
+        )
+        renewable = OntarioRenewablePercentageSensor(mock_coordinator)
+        carbon = OntarioCarbonIntensitySensor(mock_coordinator)
+        assert (
+            renewable.extra_state_attributes["feed_last_updated"]
+            == _FEED_STAMP.isoformat()
+        )
+        assert (
+            carbon.extra_state_attributes["feed_last_updated"]
+            == _FEED_STAMP.isoformat()
+        )
+
+    def test_shadow_sensors_expose_shadow_prices_age(self, mock_coordinator) -> None:
+        """Shadow-price sensors report when that feed last updated."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            shadow_prices=_make_shadow_data(),
+            feed_last_updated={"shadow_prices": _FEED_STAMP},
+        )
+        for sensor in (
+            OntarioShadowPriceMaxSensor(mock_coordinator),
+            OntarioShadowPriceAvgSensor(mock_coordinator),
+            OntarioBindingConstraintsSensor(mock_coordinator),
+        ):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_demand_sensors_expose_demand_zonal_age(self, mock_coordinator) -> None:
+        """Demand sensors report when the zonal-demand feed last updated."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            demand_zonal=_make_demand_data(),
+            feed_last_updated={"demand_zonal": _FEED_STAMP},
+        )
+        for sensor in (
+            OntarioTotalDemandSensor(mock_coordinator),
+            OntarioZonalDemandSensor(mock_coordinator),
+        ):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_outage_sensor_exposes_tx_outages_age(self, mock_coordinator) -> None:
+        """The outage sensor reports when the transmission-outage feed updated."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            tx_outages=_make_outages_data(),
+            feed_last_updated={"tx_outages": _FEED_STAMP},
+        )
+        for sensor in (OntarioOutageCountSensor(mock_coordinator),):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_no_stamp_means_no_feed_age_attribute(self, mock_coordinator) -> None:
+        """Without a recorded fetch time the attribute stays absent."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, fuel_mix=_make_fuel_mix()
+        )
+        sensor = OntarioRenewablePercentageSensor(mock_coordinator)
+        assert "feed_last_updated" not in sensor.extra_state_attributes

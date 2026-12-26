@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock
 
 import aiohttp
@@ -49,8 +50,13 @@ SAMPLE_LMP_XML = """<?xml version="1.0" encoding="UTF-8"?>
 class FakeResponse:
     """Minimal aiohttp response async context manager."""
 
-    def __init__(self, text: str) -> None:
+    def __init__(
+        self, text: str, *, status: int = 200, headers: dict | None = None
+    ) -> None:
         self._text = text
+        self.status = status
+        self.headers = headers if headers is not None else {}
+        self.text_calls = 0
 
     async def __aenter__(self):
         return self
@@ -62,6 +68,7 @@ class FakeResponse:
         return None
 
     async def text(self) -> str:
+        self.text_calls += 1
         return self._text
 
 
@@ -71,9 +78,13 @@ class FakeSession:
     def __init__(self, outcomes: list) -> None:
         self._outcomes = list(outcomes)
         self.calls = 0
+        self.last_url: str | None = None
+        self.last_kwargs: dict = {}
 
     def get(self, url: str, **kwargs):
         self.calls += 1
+        self.last_url = url
+        self.last_kwargs = kwargs
         outcome = self._outcomes.pop(0)
         if isinstance(outcome, BaseException):
             raise outcome
@@ -304,6 +315,12 @@ class TestUnwrapRetention:
             for record in caplog.records
         )
 
+    def test_unwrap_retains_previous_on_none_result(self) -> None:
+        """A best-effort feed returning None keeps the last known value."""
+        previous = object()
+        assert _unwrap(None, "test feed", previous=previous) is previous
+        assert _unwrap(None, "test feed") is None
+
 
 class TestTransientClassification:
     """is_transient_error classifies retryable versus permanent errors."""
@@ -346,3 +363,132 @@ class TestCoordinatorClientGuard:
 
         with pytest.raises(UpdateFailed):
             await coord._async_update_data()
+
+
+class TestConditionalGet:
+    """fetch_text sends ETag/Last-Modified validators and honours 304."""
+
+    URL = "https://reports-public.ieso.ca/public/feed.xml"
+    VALIDATORS: ClassVar[dict[str, str]] = {
+        "ETag": 'W/"v1"',
+        "Last-Modified": "Sat, 12 Apr 2026 13:00:00 GMT",
+    }
+
+    @pytest.mark.asyncio
+    async def test_first_fetch_has_no_conditional_headers_and_caches_validators(
+        self,
+    ) -> None:
+        """The initial request carries no validators; they are cached after 200."""
+        session = FakeSession(
+            [FakeResponse(SAMPLE_LMP_XML, headers=dict(self.VALIDATORS))]
+        )
+
+        result = await ieso_http.fetch_text(session, self.URL)
+
+        assert result == SAMPLE_LMP_XML
+        sent = session.last_kwargs.get("headers") or {}
+        assert "If-None-Match" not in sent
+        assert "If-Modified-Since" not in sent
+        # Validators must now be cached for this session+URL pair.
+        cache = ieso_http._conditional_cache_for(session)
+        assert cache[self.URL][0] == 'W/"v1"'
+        assert cache[self.URL][1] == "Sat, 12 Apr 2026 13:00:00 GMT"
+
+    @pytest.mark.asyncio
+    async def test_304_returns_cached_body_without_reading_response(self) -> None:
+        """A 304 reuses the cached body; response.text() is never called."""
+        first = FakeResponse(SAMPLE_LMP_XML, headers=dict(self.VALIDATORS))
+        not_modified = FakeResponse("", status=304)
+        session = FakeSession([first, not_modified])
+
+        await ieso_http.fetch_text(session, self.URL)
+        result = await ieso_http.fetch_text(session, self.URL)
+
+        assert result == SAMPLE_LMP_XML
+        assert not_modified.text_calls == 0
+        sent = session.last_kwargs.get("headers") or {}
+        assert sent["If-None-Match"] == 'W/"v1"'
+        assert sent["If-Modified-Since"] == "Sat, 12 Apr 2026 13:00:00 GMT"
+
+    @pytest.mark.asyncio
+    async def test_refreshed_etag_replaces_cached_validator(self) -> None:
+        """A fresh 200 with a new ETag updates the cached validator pair."""
+        v1 = FakeResponse("<a/>", headers={"ETag": 'W/"v1"'})
+        v2 = FakeResponse("<ab/>", headers={"ETag": 'W/"v2"'})
+        not_modified = FakeResponse("", status=304)
+        session = FakeSession([v1, v2, not_modified])
+
+        await ieso_http.fetch_text(session, self.URL)
+        result = await ieso_http.fetch_text(session, self.URL)
+        assert result == "<ab/>"
+        result304 = await ieso_http.fetch_text(session, self.URL)
+        assert result304 == "<ab/>"
+        sent = session.last_kwargs.get("headers") or {}
+        assert sent["If-None-Match"] == 'W/"v2"'
+
+    @pytest.mark.asyncio
+    async def test_last_modified_only_sends_if_modified_since(self) -> None:
+        """Without an ETag only If-Modified-Since is sent."""
+        lm = FakeResponse(
+            "<a/>", headers={"Last-Modified": "Sat, 12 Apr 2026 13:00:00 GMT"}
+        )
+        session = FakeSession([lm, FakeResponse("", status=304)])
+
+        await ieso_http.fetch_text(session, self.URL)
+        result = await ieso_http.fetch_text(session, self.URL)
+
+        assert result == "<a/>"
+        sent = session.last_kwargs.get("headers") or {}
+        assert "If-None-Match" not in sent
+        assert sent["If-Modified-Since"] == "Sat, 12 Apr 2026 13:00:00 GMT"
+
+    @pytest.mark.asyncio
+    async def test_separate_sessions_do_not_share_validators(self) -> None:
+        """The validator cache is per session, so a new session starts clean."""
+        session_a = FakeSession([FakeResponse("<a/>", headers=dict(self.VALIDATORS))])
+        session_b = FakeSession([FakeResponse("<b/>")])
+
+        await ieso_http.fetch_text(session_a, self.URL)
+        await ieso_http.fetch_text(session_b, self.URL)
+
+        sent = session_b.last_kwargs.get("headers") or {}
+        assert "If-None-Match" not in sent
+        assert "If-Modified-Since" not in sent
+
+    @pytest.mark.asyncio
+    async def test_conditional_request_still_retries_transient_errors(
+        self, monkeypatch
+    ) -> None:
+        """Retry/backoff keeps working on the conditional path."""
+        sleep = _patch_sleep(monkeypatch)
+        first = FakeResponse(SAMPLE_LMP_XML, headers=dict(self.VALIDATORS))
+        session = FakeSession(
+            [
+                first,
+                aiohttp.ClientConnectionError("connection lost"),
+                FakeResponse("", status=304),
+            ]
+        )
+
+        await ieso_http.fetch_text(session, self.URL)
+        result = await ieso_http.fetch_text(session, self.URL)
+
+        assert result == SAMPLE_LMP_XML
+        assert session.calls == 3
+        assert [call.args[0] for call in sleep.await_args_list] == [1.0]
+
+    @pytest.mark.asyncio
+    async def test_plain_response_without_validators_drops_stale_entry(self) -> None:
+        """A 200 without validators clears the cached entry afterwards."""
+        stale = FakeResponse("<a/>", headers={"ETag": 'W/"old"'})
+        plain = FakeResponse("<b/>")
+        session = FakeSession([stale, plain, FakeResponse("<c/>")])
+
+        await ieso_http.fetch_text(session, self.URL)
+        result = await ieso_http.fetch_text(session, self.URL)
+        third = await ieso_http.fetch_text(session, self.URL)
+
+        assert result == "<b/>"
+        assert third == "<c/>"
+        sent = session.last_kwargs.get("headers") or {}
+        assert "If-None-Match" not in sent

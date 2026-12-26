@@ -40,6 +40,7 @@ STRINGS_JSON = COMPONENT_DIR / "strings.json"
 EN_JSON = COMPONENT_DIR / "translations" / "en.json"
 
 PRICE_UNIT = "¢/kWh"
+CAD_PRICE_UNIT = "CAD/kWh"
 PERCENT_UNIT = "%"
 CARBON_INTENSITY_UNIT = "gCO2/kWh"
 SHADOW_PRICE_UNIT = "$/MWh"
@@ -83,6 +84,15 @@ SENSOR_SPECS = [
         "unit": PRICE_UNIT,
         "device_class": None,
         "precision": EXPECTED_DISPLAY_PRECISION,
+    },
+    {
+        "key": "total_rate_cad_per_kwh",
+        "cls": sensor.OntarioTotalRateCADSensor,
+        "icon": "mdi:scale-balance",
+        "unique_id": f"{DOMAIN}_total_rate_cad_per_kwh",
+        "unit": CAD_PRICE_UNIT,
+        "device_class": None,
+        "precision": 4,
     },
     {
         "key": "forecast_today",
@@ -182,15 +192,6 @@ SENSOR_SPECS = [
         "unit": None,
         "device_class": None,
         "precision": 0,
-    },
-    {
-        "key": "outage_capacity_impact",
-        "cls": sensor.OntarioOutageCapacityImpactSensor,
-        "icon": "mdi:flash",
-        "unique_id": f"{DOMAIN}_outage_capacity_impact",
-        "unit": POWER_UNIT,
-        "device_class": SensorDeviceClass.POWER,
-        "precision": 1,
     },
 ]
 
@@ -310,7 +311,7 @@ class TestSensorMetadata:
     def test_device_class(self, spec: dict[str, Any]) -> None:
         # ¢/kWh is not an ISO 4217 currency, and composite units such as
         # "$/MWh" or "gCO2/kWh" have no device class; only the MW demand and
-        # outage-capacity sensors declare SensorDeviceClass.POWER.
+        # MW zonal-demand sensors declare SensorDeviceClass.POWER.
         entity = _instantiate(spec)
         assert entity.device_class == spec["device_class"]
         assert getattr(entity, "_attr_device_class", None) == spec["device_class"]
@@ -344,6 +345,16 @@ class TestSensorMetadata:
                 _entity_attr(entity, "suggested_display_precision")
                 == EXPECTED_DISPLAY_PRECISION
             )
+
+    def test_cad_total_rate_sensor_keeps_cad_metadata(self) -> None:
+        """The CAD/kWh sibling is not one of the six cents-denominated sensors."""
+        spec = next(
+            spec for spec in SENSOR_SPECS if spec["key"] == "total_rate_cad_per_kwh"
+        )
+        entity = _instantiate(spec)
+        assert entity.native_unit_of_measurement == CAD_PRICE_UNIT
+        assert entity.device_class is None
+        assert entity.state_class is SensorStateClass.MEASUREMENT
 
     @pytest.mark.parametrize("spec", SENSOR_SPECS, ids=lambda spec: spec["key"])
     def test_icon(self, spec: dict[str, Any]) -> None:
@@ -502,6 +513,18 @@ class TestTranslationMetadata:
             assert rendered
             if spec["key"] == "cheapest_hours":
                 assert rendered == "Cheapest 8h (Pool Pump)"
+
+    def test_total_rate_cad_translation_name(self, json_path: Path) -> None:
+        """The CAD/kWh sibling has the documented user-facing name."""
+        entity_section = _entity_translations(json_path)["sensor"]
+        assert (
+            entity_section["total_rate_cad_per_kwh"]["name"] == "Total Rate (CAD/kWh)"
+        )
+
+    def test_config_section_has_no_title(self, json_path: Path) -> None:
+        """The config flow translation section must not define a title key."""
+        data = json.loads(json_path.read_text(encoding="utf-8"))
+        assert "title" not in data["config"]
 
 
 class TestRegistration:

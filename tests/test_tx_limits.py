@@ -7,11 +7,16 @@ conditions), deduplication across feeds, and zonal interface mapping.
 
 from datetime import datetime
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
+import pytest
+
+from custom_components.ontario_energy_pricing import ieso_tx_limits as tx_limits_module
 from custom_components.ontario_energy_pricing.ieso_tx_limits import (
     IESOTxLimit,
     IESOTxLimitsClient,
     IESOTxLimitsData,
+    _is_active_now,
 )
 
 # Sample XML matching the real TxLimitsOutage0to2Days feed structure.
@@ -244,6 +249,76 @@ def _async_return(value):
         return value
 
     return _ret
+
+
+AWARE_NOW = datetime(2026, 8, 27, 12, 0, tzinfo=ZoneInfo("America/Toronto"))
+
+
+class _FakeResponse:
+    """Minimal aiohttp response async context manager."""
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *exc_info):
+        return None
+
+    def raise_for_status(self) -> None:
+        return None
+
+    async def text(self) -> str:
+        return self._text
+
+
+class _FakeSession:
+    """Session serving canned feed texts in request order."""
+
+    def __init__(self, texts: list[str]) -> None:
+        self._texts = list(texts)
+        self.calls = 0
+
+    def get(self, url: str, **kwargs):
+        self.calls += 1
+        return _FakeResponse(self._texts.pop(0))
+
+
+def test_is_active_now_accepts_timezone_aware_reference():
+    """Naive feed stamps compare against an aware clock without TypeError."""
+    assert (
+        _is_active_now("2026-06-03T15:00:00", "2026-09-27T16:00:00", AWARE_NOW) is True
+    )
+    assert (
+        _is_active_now("2025-01-01T00:00:00", "2025-06-01T00:00:00", AWARE_NOW) is False
+    )
+
+
+@pytest.mark.asyncio
+async def test_fetch_uses_timezone_aware_reference_time(monkeypatch) -> None:
+    """fetch() evaluates 'now' in the IESO report timezone, never naive."""
+    recorded_tzs: list = []
+
+    class _RecordingDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            recorded_tzs.append(tz)
+            return AWARE_NOW
+
+    monkeypatch.setattr(tx_limits_module, "datetime", _RecordingDatetime)
+    session = _FakeSession([SAMPLE_XML, SAMPLE_XML])
+    client = IESOTxLimitsClient(session)  # type: ignore[arg-type]
+
+    data = await client.fetch()
+
+    assert recorded_tzs, "fetch() must call datetime.now()"
+    assert all(tz is not None for tz in recorded_tzs), (
+        "fetch() must pass a timezone to datetime.now()"
+    )
+    # AWARE_NOW covers FIO, EWTE 475 and the NY export; the expired EWTW and
+    # the non-outage Manitoba limit stay filtered. Identical feeds dedupe.
+    assert len(data.limits) == 3
 
 
 if __name__ == "__main__":
