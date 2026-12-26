@@ -29,7 +29,10 @@ from .const import (
 from .exceptions import IESOLMPError, IESOPredispatchError, IESOXMLParseError
 from .ieso_demand_zonal import IESODemandZonalClient, IESODemandZonalData
 from .ieso_ga import IESOGlobalAdjustmentClient
-from .ieso_gen_output import IESOGenOutputClient, IESOGenOutputData
+from .ieso_gen_output_capability import (
+    GenOutputCapabilityClient,
+    GenOutputCapabilityData,
+)
 from .ieso_http import describe_error
 from .ieso_intertie_lmp import IESOIntertieLMPClient, IESOIntertieLMPData
 from .ieso_lmp import IESOLMPClient
@@ -98,37 +101,48 @@ def _to_fuel_mix(
     previous: FuelMixData | None = None,
     now: datetime | None = None,
 ) -> FuelMixData | None:
-    """Convert IESO generator output data into a FuelMixData model.
+    """Convert an IESO GenOutputCapability snapshot into a FuelMixData model.
 
     The binary sensor reads ``fuel_mix.gas_mw``, ``total_mw``,
-    ``renewable_percentage`` and ``carbon_intensity_gco2_per_kwh``. We map the
-    delivery hour covering *now* (a timezone-aware local time; defaults to UTC
-    when omitted) from the IESO GenOutputbyFuelHourly feed into the frozen
-    :class:`FuelMixData` model used downstream. On a fetch failure, an empty
-    result, or a stale/missing delivery hour the last known ``previous`` fuel
-    mix is returned so a transient error or stale feed does not flap the
-    sensor.
+    ``renewable_percentage`` and ``carbon_intensity_gco2_per_kwh``. The
+    near-real-time GenOutputCapability feed carries today's COMPLETED delivery
+    hours, so the LATEST available hour is consumed instead of the same-day
+    current-hour lookup the retired daily GenOutputbyFuelHourly feed needed
+    (that feed always lagged one day and made every fuel sensor unknown each
+    morning). On a fetch failure or a snapshot without completed hours the
+    last known ``previous`` fuel mix is returned so transient errors do not
+    flap the sensor.
+
+    ``FuelMixData.timestamp`` marks the top of the covered delivery hour --
+    hour H covers Eastern wall-clock [H-1, H) -- localized to *now*'s
+    timezone (the Home Assistant configured timezone supplied by the
+    coordinator), so the sensors' timestamp attribute honestly says which
+    hour the data covers. Defaults to UTC when *now* is omitted.
     """
     if isinstance(result, BaseException):
-        return _unwrap(result, "generator output (fuel mix)", previous)
+        return _unwrap(result, "generator output capability (fuel mix)", previous)
     if result is None:
         # Empty feed: keep the last known mix instead of flapping to None.
         return previous
     data = result
-    if not isinstance(data, IESOGenOutputData):
+    if not isinstance(data, GenOutputCapabilityData):
         return None
-    reference = now if now is not None else datetime.now(UTC)
-    hour_output = data.current_hour_output(reference)
-    if hour_output is None:
-        # Stale delivery date or missing hour: keep the last known mix.
+    totals = data.latest_totals()
+    if totals is None:
+        # Snapshot carries no completed delivery hours yet: keep the last
+        # known mix instead of reporting an empty grid.
         return previous
+    reference = now if now is not None else datetime.now(UTC)
+    midnight_local = datetime(
+        data.date.year, data.date.month, data.date.day, tzinfo=reference.tzinfo
+    )
 
     def _mw(fuel: str) -> float:
-        out = hour_output.get_fuel(fuel)
-        return out.mw if out is not None else 0.0
+        value = totals.get_fuel(fuel)
+        return value if value is not None else 0.0
 
     return FuelMixData(
-        timestamp=data.date,
+        timestamp=midnight_local + timedelta(hours=totals.hour),
         nuclear_mw=_mw("NUCLEAR"),
         hydro_mw=_mw("HYDRO"),
         wind_mw=_mw("WIND"),
@@ -208,7 +222,9 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         self._ga_client: IESOGlobalAdjustmentClient | None = None
         self._predisp_client: IESOPredispatchClient | None = None
         # Supplementary (best-effort) data clients
-        self._gen_output_client: IESOGenOutputClient | None = None
+        # Fuel mix comes from the near-real-time hourly GenOutputCapability
+        # feed; the "gen_output" key/attribute names stay historical.
+        self._gen_output_client: GenOutputCapabilityClient | None = None
         self._tx_outages_client: IESOTxOutagesClient | None = None
         self._tx_limits_client: IESOTxLimitsClient | None = None
         self._shadow_prices_client: IESOShadowPricesClient | None = None
@@ -265,7 +281,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         self._lmp_client = IESOLMPClient(session, self._location)
         self._ga_client = IESOGlobalAdjustmentClient(session)
         self._predisp_client = IESOPredispatchClient(session)
-        self._gen_output_client = IESOGenOutputClient(session)
+        self._gen_output_client = GenOutputCapabilityClient(session)
         self._tx_outages_client = IESOTxOutagesClient(session)
         self._tx_limits_client = IESOTxLimitsClient(session)
         self._shadow_prices_client = IESOShadowPricesClient(session)
@@ -449,6 +465,9 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         # any successful fetch) so binary sensors degrade gracefully instead of
         # crashing the whole update. A feed whose per-feed cadence has not
         # elapsed is skipped entirely and also degrades to its last value.
+        # The "gen_output" feed key keeps its historical name (the cadence
+        # gate in const.py and the sensors' feed-age attributes read it); it
+        # now maps to the near-real-time GenOutputCapability client.
         supp_clients: dict[str, Any] = {
             "gen_output": self._gen_output_client,
             "tx_outages": self._tx_outages_client,

@@ -172,7 +172,7 @@ Pick a threshold that makes sense for your bill. The total rate is based on whol
 
 ## Data sources and refresh
 
-All data comes from public IESO report files. There is no reserve feed and no standalone fuel-mix entity. Renewable generation share and carbon intensity (from the generator-output feed), shadow prices, intertie prices, demand, and outage data feed both the standalone grid-condition sensors and the advisory binary sensors.
+All data comes from public IESO report files. There is no reserve feed and no standalone fuel-mix entity. Renewable generation share and carbon intensity come from the near-real-time GenOutputCapability feed, which is rewritten roughly hourly with the current day's completed delivery hours: the fuel sensors reflect the latest completed delivery hour, typically 15-75 minutes old, not yesterday's completed day. Shadow prices, intertie prices, demand, and outage data feed both the standalone grid-condition sensors and the advisory binary sensors.
 
 | IESO feed | Used for | Update behaviour |
 | --- | --- | --- |
@@ -180,7 +180,7 @@ All data comes from public IESO report files. There is no reserve feed and no st
 | Global Adjustment | Monthly Global Adjustment | Changes monthly |
 | Predispatch | Today's forecast and cheapest-hours windows | Updated hourly |
 | Day-ahead | Tomorrow's forecast | Updated hourly |
-| Generator output | Per-fuel generation (MW), Renewable Percentage, Carbon Intensity, and grid-stress signals | Polled with the coordinator |
+| GenOutputCapability | Per-fuel generation (MW), Renewable Percentage, Carbon Intensity, and grid-stress signals | Updated hourly; the live file (no date in its filename) carries the current day's per-generator actual output (`EnergyMW`) plus available capacity (`AvailCapacity`) for completed delivery hours, so fuel sensors reflect the latest completed hour, typically 15-75 min old. Dated `YYYYMMDD` archive files retain about 90 days of per-generator detail. |
 | Shadow prices | Shadow Price Max, Shadow Price Avg, Binding Constraints, congestion, and grid stress | Polled with the coordinator |
 | Transmission outages | Outage Count, transmission outage risk, and grid stress | Polled with the coordinator |
 | Transmission limits | Transmission outage risk | Polled with the coordinator |
