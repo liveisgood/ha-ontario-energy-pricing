@@ -313,9 +313,7 @@ def test_exception_translation_keys_match_expected() -> None:
 class TestExceptionTranslations:
     """Every exception translation_key declared in code resolves in both files."""
 
-    @pytest.mark.parametrize(
-        "key", sorted(EXPECTED_EXCEPTION_TRANSLATION_KEYS)
-    )
+    @pytest.mark.parametrize("key", sorted(EXPECTED_EXCEPTION_TRANSLATION_KEYS))
     def test_exception_key_has_message(self, json_path: Path, key: str) -> None:
         exceptions = _load_json(json_path).get("exceptions", {})
         entry = exceptions.get(key)

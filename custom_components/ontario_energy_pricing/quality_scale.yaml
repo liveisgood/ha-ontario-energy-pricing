@@ -79,7 +79,7 @@ rules:
     comment: Coordinator handles availability state
   exception-translations:
     status: done
-    comment: Exception translation keys added to strings.json (xml_parse_error, lmp_fetch_error, ieso_connection_error)
+    comment: Exception translation keys added to strings.json (xml_parse_error, lmp_fetch_error, ieso_connection_error, forecast_fetch_error)
   integration-owner:
     status: done
     comment: codeowners set to @dmalloc
@@ -97,7 +97,7 @@ rules:
     comment: async_step_reconfigure added to config flow with async_update_reload_and_abort
   test-coverage:
     status: todo
-    comment: Measured overall integration line coverage is 92% with 620 tests; below the 95% target
+    comment: Measured overall integration line coverage is 92% with 701 tests; below the 95% target
 
   # Gold
   devices:

@@ -253,7 +253,7 @@ class OntarioTotalRateSensor(OntarioEnergyPricingSensor):
         return None
 
     @property
-    def extra_state_attributes(self) -> dict[str, float]:
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return sensor attributes with component values."""
         if not self.coordinator.data:
             return {}
