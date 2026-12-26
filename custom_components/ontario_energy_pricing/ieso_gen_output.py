@@ -101,11 +101,22 @@ class IESOGenOutputData:
         """Get fuel output for a specific hour (1-24)."""
         return self.hours.get(hour)
 
-    def current_hour_output(self) -> HourlyFuelOutput | None:
-        """Get output for the current hour."""
-        current_hour = datetime.now().hour
-        # IESO hours are 1-24, Python hours are 0-23
-        ieso_hour = current_hour if current_hour > 0 else 24
+    def current_hour_output(self, now: datetime) -> HourlyFuelOutput | None:
+        """Return the delivery-hour output covering *now*, or None.
+
+        *now* must be a timezone-aware local time supplied by the coordinator
+        (Home Assistant's configured timezone); this method never reads the
+        wall clock itself. IESO labels delivery hour H as covering the clock
+        interval [H-1, H), so local hour h is served by delivery hour h+1.
+        A snapshot whose <Day> is not the local date of *now* is stale and
+        returns None instead of masquerading as the current hour.
+        """
+        delivery_date = self.date
+        if delivery_date.tzinfo is not None and now.tzinfo is not None:
+            delivery_date = delivery_date.astimezone(now.tzinfo)
+        if delivery_date.date() != now.date():
+            return None
+        ieso_hour = min(max(now.hour + 1, 1), 24)
         return self.get_hour(ieso_hour)
 
 

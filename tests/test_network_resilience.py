@@ -304,6 +304,12 @@ class TestUnwrapRetention:
             for record in caplog.records
         )
 
+    def test_unwrap_retains_previous_on_none_result(self) -> None:
+        """A best-effort feed returning None keeps the last known value."""
+        previous = object()
+        assert _unwrap(None, "test feed", previous=previous) is previous
+        assert _unwrap(None, "test feed") is None
+
 
 class TestTransientClassification:
     """is_transient_error classifies retryable versus permanent errors."""

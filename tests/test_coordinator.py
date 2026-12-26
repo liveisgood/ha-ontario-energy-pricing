@@ -10,7 +10,9 @@ fetches LMP + GA (required) and predispatch forecasts + 6 supplementary feeds
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 from homeassistant.helpers.update_coordinator import UpdateFailed
@@ -25,7 +27,14 @@ from custom_components.ontario_energy_pricing.exceptions import (
     IESOPredispatchError,
     IESOXMLParseError,
 )
+from custom_components.ontario_energy_pricing.ieso_gen_output import (
+    FuelOutput,
+    HourlyFuelOutput,
+    IESOGenOutputData,
+)
 from custom_components.ontario_energy_pricing.ieso_tx_limits import IESOTxLimitsData
+from custom_components.ontario_energy_pricing.ieso_tx_outages import IESOTxOutagesData
+from custom_components.ontario_energy_pricing.models import FuelMixData
 
 
 def _mock_entry() -> MagicMock:
@@ -370,3 +379,136 @@ def _basic_data(
         trade_month="2026-04",
         admin_fee=1.45,
     )
+
+
+TORONTO = ZoneInfo("America/Toronto")
+
+
+def _gen_output_snapshot(day_offset: int = 0) -> IESOGenOutputData:
+    """Generator-output snapshot dated *day_offset* days from Toronto today."""
+    day = (datetime.now(TORONTO) + timedelta(days=day_offset)).replace(
+        hour=0, minute=0, second=0, microsecond=0
+    )
+    data = IESOGenOutputData(date=day)
+    for hour in range(1, 25):
+        data.hours[hour] = HourlyFuelOutput(
+            hour=hour,
+            fuels={"GAS": FuelOutput(fuel_type="GAS", mw=1000.0, quality=0)},
+        )
+    return data
+
+
+def _tx_outages_snapshot() -> IESOTxOutagesData:
+    """Minimal outage snapshot carrying a fixed delivery timestamp."""
+    return IESOTxOutagesData(
+        delivery_date="2026-04-12",
+        created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
+        outages=[],
+    )
+
+
+@pytest.mark.asyncio
+async def test_coordinator_records_feed_last_updated_for_fresh_feeds(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """Fresh supplementary feeds stamp feed_last_updated with aware timestamps."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    outages = _tx_outages_snapshot()
+    coord._tx_outages_client = MagicMock(fetch=AsyncMock(return_value=outages))
+    coord._gen_output_client = MagicMock(
+        fetch=AsyncMock(return_value=_gen_output_snapshot())
+    )
+
+    result = await coord._async_update_data()
+
+    assert isinstance(result.feed_last_updated, dict)
+    assert result.tx_outages is outages
+    assert result.feed_last_updated["tx_outages"].tzinfo is not None
+    assert result.feed_last_updated["gen_output"].tzinfo is not None
+    # Feeds whose client returned None are not marked freshly delivered.
+    assert "shadow_prices" not in result.feed_last_updated
+    # Fresh same-day generator output builds a fuel mix for the mapped hour.
+    assert result.fuel_mix is not None
+    assert result.fuel_mix.gas_mw == 1000.0
+
+
+@pytest.mark.asyncio
+async def test_coordinator_keeps_feed_stamp_when_feed_fails(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A failed feed keeps its older feed_last_updated entry."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    outages = _tx_outages_snapshot()
+    coord._tx_outages_client = MagicMock(fetch=AsyncMock(return_value=outages))
+    first = await coord._async_update_data()
+    first_stamp = first.feed_last_updated["tx_outages"]
+
+    coord.data = first
+    coord._tx_outages_client = MagicMock(
+        fetch=AsyncMock(side_effect=ConnectionResetError("connection reset by peer"))
+    )
+    second = await coord._async_update_data()
+
+    assert second.tx_outages is outages
+    assert second.feed_last_updated["tx_outages"] == first_stamp
+
+
+@pytest.mark.asyncio
+async def test_coordinator_keeps_previous_on_none_supplementary_result(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A best-effort feed returning None keeps the last known snapshot."""
+    previous_limits = IESOTxLimitsData()
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord.data = replace(sample_coordinator_data, tx_limits=previous_limits)
+
+    result = await coord._async_update_data()
+
+    assert result.tx_limits is previous_limits
+
+
+@pytest.mark.asyncio
+async def test_coordinator_stale_gen_output_keeps_previous_fuel_mix(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A yesterday-dated gen-output snapshot must not replace the fuel mix."""
+    previous_mix = FuelMixData(
+        timestamp=datetime(2026, 4, 11, 13, 0, tzinfo=UTC), gas_mw=4242.0
+    )
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord.data = replace(sample_coordinator_data, fuel_mix=previous_mix)
+    coord._gen_output_client = MagicMock(
+        fetch=AsyncMock(return_value=_gen_output_snapshot(day_offset=-1))
+    )
+
+    result = await coord._async_update_data()
+
+    assert result.fuel_mix is previous_mix

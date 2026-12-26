@@ -347,6 +347,23 @@ class OntarioGridDataSensor(CoordinatorEntity, SensorEntity):
             translation_key,
         )
 
+    def _feed_age_attributes(self, feed_key: str) -> dict[str, Any]:
+        """Return the recorded last-fetch time for one feed, when known.
+
+        The coordinator stamps ``feed_last_updated`` per feed key whenever a
+        feed delivers fresh data; feeds degraded to their previous snapshot
+        keep their older stamp. Sensors expose it as ``feed_last_updated``
+        (ISO-8601) so dashboards can show how current the source is.
+        """
+        data = self.coordinator.data
+        if not data:
+            return {}
+        stamps = getattr(data, "feed_last_updated", None) or {}
+        timestamp = stamps.get(feed_key)
+        if timestamp is None:
+            return {}
+        return {"feed_last_updated": timestamp.isoformat()}
+
 
 def _shadow_price_summary(shadow_prices: IESOShadowPricesData) -> dict[str, Any]:
     """Summarize shadow prices across every constraint, hour and interval.
@@ -421,12 +438,14 @@ class OntarioRenewablePercentageSensor(OntarioGridDataSensor):
         if not data or data.fuel_mix is None:
             return {}
         fuel_mix = data.fuel_mix
-        return {
+        attributes = {
             "renewable_mw": round(fuel_mix.renewable_mw, 1),
             "total_mw": round(fuel_mix.total_mw, 1),
             "gas_mw": round(fuel_mix.gas_mw, 1),
             "timestamp": fuel_mix.timestamp.isoformat(),
         }
+        attributes.update(self._feed_age_attributes("gen_output"))
+        return attributes
 
 
 class OntarioCarbonIntensitySensor(OntarioGridDataSensor):
@@ -455,11 +474,13 @@ class OntarioCarbonIntensitySensor(OntarioGridDataSensor):
         if not data or data.fuel_mix is None:
             return {}
         fuel_mix = data.fuel_mix
-        return {
+        attributes = {
             "gas_mw": round(fuel_mix.gas_mw, 1),
             "total_mw": round(fuel_mix.total_mw, 1),
             "timestamp": fuel_mix.timestamp.isoformat(),
         }
+        attributes.update(self._feed_age_attributes("gen_output"))
+        return attributes
 
 
 class OntarioShadowPriceMaxSensor(OntarioGridDataSensor):
@@ -488,11 +509,13 @@ class OntarioShadowPriceMaxSensor(OntarioGridDataSensor):
         if not data or data.shadow_prices is None:
             return {}
         summary = _shadow_price_summary(data.shadow_prices)
-        return {
+        attributes = {
             "constraint_count": summary["constraint_count"],
             "binding_constraint_count": len(summary["binding_constraint_names"]),
             "binding_interval_count": summary["binding_interval_count"],
         }
+        attributes.update(self._feed_age_attributes("shadow_prices"))
+        return attributes
 
 
 class OntarioShadowPriceAvgSensor(OntarioGridDataSensor):
@@ -521,10 +544,12 @@ class OntarioShadowPriceAvgSensor(OntarioGridDataSensor):
         if not data or data.shadow_prices is None:
             return {}
         summary = _shadow_price_summary(data.shadow_prices)
-        return {
+        attributes = {
             "interval_count": summary["interval_count"],
             "constraint_count": summary["constraint_count"],
         }
+        attributes.update(self._feed_age_attributes("shadow_prices"))
+        return attributes
 
 
 class OntarioBindingConstraintsSensor(OntarioGridDataSensor):
@@ -553,11 +578,13 @@ class OntarioBindingConstraintsSensor(OntarioGridDataSensor):
         if not data or data.shadow_prices is None:
             return {}
         summary = _shadow_price_summary(data.shadow_prices)
-        return {
+        attributes = {
             "binding_constraint_names": summary["binding_constraint_names"],
             "binding_interval_count": summary["binding_interval_count"],
             "constraint_count": summary["constraint_count"],
         }
+        attributes.update(self._feed_age_attributes("shadow_prices"))
+        return attributes
 
 
 class OntarioIntertieLMPSensor(OntarioGridDataSensor):
@@ -638,11 +665,13 @@ class OntarioTotalDemandSensor(OntarioGridDataSensor):
         demand = data.demand_zonal.demand_data
         if not demand:
             return {}
-        return {
+        attributes = {
             "zone_count": len(demand),
             "demand_by_zone": {zone.zone: round(zone.demand_mw, 1) for zone in demand},
             "interval_timestamp": max(zone.timestamp for zone in demand).isoformat(),
         }
+        attributes.update(self._feed_age_attributes("demand_zonal"))
+        return attributes
 
 
 class OntarioZonalDemandSensor(OntarioGridDataSensor):
@@ -677,14 +706,18 @@ class OntarioZonalDemandSensor(OntarioGridDataSensor):
         zone = self.coordinator.zone
         latest = data.demand_zonal.get_latest_demand_by_zone(zone)
         if latest is None:
-            return {
+            attributes = {
                 "zone": zone,
                 "available_zones": sorted(data.demand_zonal.get_zones()),
             }
-        return {
+            attributes.update(self._feed_age_attributes("demand_zonal"))
+            return attributes
+        attributes = {
             "zone": zone,
             "interval_timestamp": latest.timestamp.isoformat(),
         }
+        attributes.update(self._feed_age_attributes("demand_zonal"))
+        return attributes
 
 
 class OntarioOutageCountSensor(OntarioGridDataSensor):
@@ -713,11 +746,13 @@ class OntarioOutageCountSensor(OntarioGridDataSensor):
             return {}
         outages = data.tx_outages
         zone = self.coordinator.zone
-        return {
+        attributes = {
             "total_outages": len(outages.outages),
             "zone": zone,
             "zone_outage_count": len(outages.get_outages_by_zone(zone)),
         }
+        attributes.update(self._feed_age_attributes("tx_outages"))
+        return attributes
 
 
 class OntarioOutageCapacityImpactSensor(OntarioGridDataSensor):
@@ -748,10 +783,12 @@ class OntarioOutageCapacityImpactSensor(OntarioGridDataSensor):
             return {}
         outages = data.tx_outages
         zone = self.coordinator.zone
-        return {
+        attributes = {
             "zone": zone,
             "zone_capacity_impact_mw": round(
                 outages.get_total_capacity_impact(zone), 1
             ),
             "total_outages": len(outages.outages),
         }
+        attributes.update(self._feed_age_attributes("tx_outages"))
+        return attributes

@@ -809,3 +809,87 @@ async def test_async_setup_entry_adds_all_sensors(
         "ontario_energy_pricing_outage_count",
         "ontario_energy_pricing_outage_capacity_impact",
     }
+
+
+_FEED_STAMP = datetime(2026, 4, 12, 13, 0, tzinfo=UTC)
+
+
+class TestGridSensorFeedAgeAttributes:
+    """Grid value sensors expose their feed's last successful-fetch time."""
+
+    def test_renewable_and_carbon_expose_gen_output_age(self, mock_coordinator) -> None:
+        """Fuel-mix sensors report when the generator-output feed last updated."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            fuel_mix=_make_fuel_mix(),
+            feed_last_updated={"gen_output": _FEED_STAMP},
+        )
+        renewable = OntarioRenewablePercentageSensor(mock_coordinator)
+        carbon = OntarioCarbonIntensitySensor(mock_coordinator)
+        assert (
+            renewable.extra_state_attributes["feed_last_updated"]
+            == _FEED_STAMP.isoformat()
+        )
+        assert (
+            carbon.extra_state_attributes["feed_last_updated"]
+            == _FEED_STAMP.isoformat()
+        )
+
+    def test_shadow_sensors_expose_shadow_prices_age(self, mock_coordinator) -> None:
+        """Shadow-price sensors report when that feed last updated."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            shadow_prices=_make_shadow_data(),
+            feed_last_updated={"shadow_prices": _FEED_STAMP},
+        )
+        for sensor in (
+            OntarioShadowPriceMaxSensor(mock_coordinator),
+            OntarioShadowPriceAvgSensor(mock_coordinator),
+            OntarioBindingConstraintsSensor(mock_coordinator),
+        ):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_demand_sensors_expose_demand_zonal_age(self, mock_coordinator) -> None:
+        """Demand sensors report when the zonal-demand feed last updated."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            demand_zonal=_make_demand_data(),
+            feed_last_updated={"demand_zonal": _FEED_STAMP},
+        )
+        for sensor in (
+            OntarioTotalDemandSensor(mock_coordinator),
+            OntarioZonalDemandSensor(mock_coordinator),
+        ):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_outage_sensors_expose_tx_outages_age(self, mock_coordinator) -> None:
+        """Outage sensors report when the transmission-outage feed updated."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            tx_outages=_make_outages_data(),
+            feed_last_updated={"tx_outages": _FEED_STAMP},
+        )
+        for sensor in (
+            OntarioOutageCountSensor(mock_coordinator),
+            OntarioOutageCapacityImpactSensor(mock_coordinator),
+        ):
+            assert (
+                sensor.extra_state_attributes["feed_last_updated"]
+                == _FEED_STAMP.isoformat()
+            )
+
+    def test_no_stamp_means_no_feed_age_attribute(self, mock_coordinator) -> None:
+        """Without a recorded fetch time the attribute stays absent."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, fuel_mix=_make_fuel_mix()
+        )
+        sensor = OntarioRenewablePercentageSensor(mock_coordinator)
+        assert "feed_last_updated" not in sensor.extra_state_attributes

@@ -260,5 +260,10 @@ def test_empty_shadow_prices():
     assert hour_15.intervals.get(2) in (0, None)
 
 
+def test_dead_current_hour_helper_removed():
+    """The naive-wall-clock get_current_hour_shadow_price dead code is gone."""
+    assert not hasattr(IESOShadowPricesData, "get_current_hour_shadow_price")
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

@@ -6,8 +6,9 @@ import asyncio
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Final
+from zoneinfo import ZoneInfo
 
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
@@ -42,6 +43,19 @@ from .models import FuelMixData
 REQUIRED_FEED_GRACE_UPDATES: Final = 3
 
 
+def _local_now(hass: HomeAssistant) -> datetime:
+    """Return the current time in the Home Assistant configured timezone."""
+    tz_name = getattr(getattr(hass, "config", None), "time_zone", None)
+    if tz_name:
+        try:
+            return datetime.now(ZoneInfo(str(tz_name)))
+        except (KeyError, ValueError, OSError):
+            # Unknown or invalid zone name: fall back to UTC rather than fail
+            # the refresh cycle over a cosmetic setting.
+            pass
+    return datetime.now(UTC)
+
+
 async def _async_none() -> None:
     """Return None asynchronously; placeholder for disabled optional clients."""
     return
@@ -69,29 +83,43 @@ def _unwrap(result: object, label: str, previous: Any = None) -> Any:
             return previous
         LOGGER.warning(log_message, label, describe_error(result))
         return None
+    if result is None and previous is not None:
+        # The feed succeeded but delivered nothing (e.g. an empty report):
+        # keep the last known snapshot instead of flapping entities to None.
+        LOGGER.debug("IESO %s returned no data; keeping last known", label)
+        return previous
     return result
 
 
 def _to_fuel_mix(
-    result: object, previous: FuelMixData | None = None
+    result: object,
+    previous: FuelMixData | None = None,
+    now: datetime | None = None,
 ) -> FuelMixData | None:
     """Convert IESO generator output data into a FuelMixData model.
 
     The binary sensor reads ``fuel_mix.gas_mw``, ``total_mw``,
     ``renewable_percentage`` and ``carbon_intensity_gco2_per_kwh``. We map the
-    latest available hour from the IESO GenOutputbyFuelHourly feed into the
-    frozen :class:`FuelMixData` model used downstream. On a fetch failure the
-    last known ``previous`` fuel mix is returned so a transient error does not
-    flap the sensor.
+    delivery hour covering *now* (a timezone-aware local time; defaults to UTC
+    when omitted) from the IESO GenOutputbyFuelHourly feed into the frozen
+    :class:`FuelMixData` model used downstream. On a fetch failure, an empty
+    result, or a stale/missing delivery hour the last known ``previous`` fuel
+    mix is returned so a transient error or stale feed does not flap the
+    sensor.
     """
     if isinstance(result, BaseException):
         return _unwrap(result, "generator output (fuel mix)", previous)
-    data = _unwrap(result, "generator output (fuel mix)")
-    if data is None or not isinstance(data, IESOGenOutputData):
+    if result is None:
+        # Empty feed: keep the last known mix instead of flapping to None.
+        return previous
+    data = result
+    if not isinstance(data, IESOGenOutputData):
         return None
-    hour_output = data.current_hour_output()
+    reference = now if now is not None else datetime.now(UTC)
+    hour_output = data.current_hour_output(reference)
     if hour_output is None:
-        return None
+        # Stale delivery date or missing hour: keep the last known mix.
+        return previous
 
     def _mw(fuel: str) -> float:
         out = hour_output.get_fuel(fuel)
@@ -131,6 +159,9 @@ class OntarioEnergyPricingData:
     shadow_prices: IESOShadowPricesData | None = None
     intertie_lmp: IESOIntertieLMPData | None = None
     demand_zonal: IESODemandZonalData | None = None
+    # Last successful-fetch time (UTC) per feed key. Feeds that degrade to
+    # their previous value keep their older timestamp across updates.
+    feed_last_updated: dict[str, datetime] = field(default_factory=dict)
 
     @property
     def total_rate(self) -> float:
@@ -334,9 +365,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             demand_zonal_result,
         ) = supp_results
 
+        reference_now = _local_now(self.hass)
+        fetched_at = datetime.now(UTC)
         fuel_mix = _to_fuel_mix(
             gen_output_result,
             previous.fuel_mix if previous is not None else None,
+            now=reference_now,
         )
         tx_outages = _unwrap(
             tx_outages_result,
@@ -361,6 +395,73 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         demand_zonal = _unwrap(
             demand_zonal_result,
             "zonal demand",
+            previous.demand_zonal if previous is not None else None,
+        )
+        # Record when each feed last delivered fresh data so grid sensors can
+        # expose the age of their source. A feed that degraded to its previous
+        # value (exception or empty result) keeps its older timestamp; stamps
+        # are carried forward across updates.
+        feed_stamps: dict[str, datetime] = (
+            dict(previous.feed_last_updated) if previous is not None else {}
+        )
+
+        def _stamp(
+            feed: str, raw: object, final: object, previous_final: object
+        ) -> None:
+            """Stamp *feed* as freshly delivered when its value advanced."""
+            if (
+                not isinstance(raw, BaseException)
+                and raw is not None
+                and final is not previous_final
+            ):
+                feed_stamps[feed] = fetched_at
+
+        _stamp(
+            "forecast_today",
+            forecast_today_result,
+            forecast_today,
+            previous.forecast_today if previous is not None else None,
+        )
+        _stamp(
+            "forecast_tomorrow",
+            forecast_tomorrow_result,
+            forecast_tomorrow,
+            previous.forecast_tomorrow if previous is not None else None,
+        )
+        _stamp(
+            "gen_output",
+            gen_output_result,
+            fuel_mix,
+            previous.fuel_mix if previous is not None else None,
+        )
+        _stamp(
+            "tx_outages",
+            tx_outages_result,
+            tx_outages,
+            previous.tx_outages if previous is not None else None,
+        )
+        _stamp(
+            "tx_limits",
+            tx_limits_result,
+            tx_limits,
+            previous.tx_limits if previous is not None else None,
+        )
+        _stamp(
+            "shadow_prices",
+            shadow_prices_result,
+            shadow_prices,
+            previous.shadow_prices if previous is not None else None,
+        )
+        _stamp(
+            "intertie_lmp",
+            intertie_lmp_result,
+            intertie_lmp,
+            previous.intertie_lmp if previous is not None else None,
+        )
+        _stamp(
+            "demand_zonal",
+            demand_zonal_result,
+            demand_zonal,
             previous.demand_zonal if previous is not None else None,
         )
 
@@ -397,6 +498,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
                 shadow_prices=shadow_prices,
                 intertie_lmp=intertie_lmp,
                 demand_zonal=demand_zonal,
+                feed_last_updated=feed_stamps,
             )
         except Exception as err:
             raise UpdateFailed(f"Error processing IESO data: {err}") from err

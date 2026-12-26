@@ -1,5 +1,6 @@
 """Tests for Demand Zonal client - IESO RealtimeDemandZonal."""
 
+from datetime import datetime
 from unittest.mock import MagicMock
 
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
@@ -113,6 +114,42 @@ def test_get_latest_demand_by_zone_empty():
 
     result = data.get_latest_demand_by_zone("TORONTO")
     assert result is None
+
+
+def test_created_at_parsed_from_header():
+    """The ' CREATED AT ...' metadata line is exposed as created_at."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(SAMPLE_CSV)
+    assert data.created_at == datetime(2026, 6, 14, 8, 30, 0)
+
+
+def test_created_at_accepts_slash_separator():
+    """The real-feed slash date parses; the hyphen variant parses too."""
+    dash_variant = SAMPLE_CSV.replace("2026/06/14", "2026-06-14")
+    # Sanity: the derived variant really differs from the fixture.
+    assert dash_variant != SAMPLE_CSV
+    client = IESODemandZonalClient(MagicMock())
+    assert client._parse_csv(SAMPLE_CSV).created_at == datetime(2026, 6, 14, 8, 30, 0)
+    assert client._parse_csv(dash_variant).created_at == datetime(2026, 6, 14, 8, 30, 0)
+
+
+def test_created_at_parsed_without_data_rows():
+    """created_at is exposed even when the CSV carries no data rows."""
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(EMPTY_CSV)
+    assert data.created_at == datetime(2026, 6, 14, 8, 30, 0)
+    assert data.demand_data == []
+
+
+def test_created_at_invalid_header_degrades_to_none():
+    """An unparseable timestamp yields None, not a crash or a wrong date."""
+    broken = SAMPLE_CSV.replace("2026/06/14 08:30:00 ", "not-a-timestamp ")
+    # Sanity: the header timestamp really was corrupted.
+    assert broken != SAMPLE_CSV
+    client = IESODemandZonalClient(MagicMock())
+    data = client._parse_csv(broken)
+    assert data.created_at is None
+    assert len(data.demand_data) == 10
 
 
 if __name__ == "__main__":
