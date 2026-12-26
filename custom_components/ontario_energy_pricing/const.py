@@ -55,7 +55,6 @@ CONF_WINDOW_HOURS: Final = "window_hours"
 CONF_CHEAPEST_WINDOWS: Final = "cheapest_windows"
 
 # Threshold defaults used by binary_sensor.py
-DEFAULT_OUTAGE_CAPACITY_THRESHOLD: Final = 500.0  # MW
 DEFAULT_OUTAGE_COUNT_THRESHOLD: Final = 5  # count
 DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 10.0  # $/MWh
 DEFAULT_SHADOW_PRICE_MAX_THRESHOLD: Final = 20.0  # $/MWh
@@ -65,7 +64,6 @@ DEFAULT_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = 20.0  # %
 DEFAULT_DEMAND_HISTORY_SIZE: Final = 27  # intervals (~2 hours at 5-min intervals)
 
 # Stable option-flow keys for the configurable thresholds
-CONF_OUTAGE_CAPACITY_THRESHOLD: Final = "outage_capacity_threshold"
 CONF_OUTAGE_COUNT_THRESHOLD: Final = "outage_count_threshold"
 CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = "shadow_price_average_threshold"
 CONF_SHADOW_PRICE_MAX_THRESHOLD: Final = "shadow_price_max_threshold"
@@ -75,8 +73,6 @@ CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT: Final = "demand_anomaly_threshold_percent
 CONF_DEMAND_HISTORY_SIZE: Final = "demand_history_size"
 
 # Validation bounds for each threshold option
-MIN_OUTAGE_CAPACITY_THRESHOLD: Final = 0.0  # MW
-MAX_OUTAGE_CAPACITY_THRESHOLD: Final = 10000.0  # MW
 MIN_OUTAGE_COUNT_THRESHOLD: Final = 0  # count
 MAX_OUTAGE_COUNT_THRESHOLD: Final = 100  # count
 MIN_SHADOW_PRICE_AVERAGE_THRESHOLD: Final = 0.0  # $/MWh
@@ -94,7 +90,6 @@ MAX_DEMAND_HISTORY_SIZE: Final = 288  # intervals (24 hours at 5-min intervals)
 
 # Default value and validation bounds per threshold option key
 THRESHOLD_DEFAULTS: Final = {
-    CONF_OUTAGE_CAPACITY_THRESHOLD: DEFAULT_OUTAGE_CAPACITY_THRESHOLD,
     CONF_OUTAGE_COUNT_THRESHOLD: DEFAULT_OUTAGE_COUNT_THRESHOLD,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: DEFAULT_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD: DEFAULT_SHADOW_PRICE_MAX_THRESHOLD,
@@ -105,10 +100,6 @@ THRESHOLD_DEFAULTS: Final = {
 }
 
 THRESHOLD_BOUNDS: Final = {
-    CONF_OUTAGE_CAPACITY_THRESHOLD: (
-        MIN_OUTAGE_CAPACITY_THRESHOLD,
-        MAX_OUTAGE_CAPACITY_THRESHOLD,
-    ),
     CONF_OUTAGE_COUNT_THRESHOLD: (
         MIN_OUTAGE_COUNT_THRESHOLD,
         MAX_OUTAGE_COUNT_THRESHOLD,

@@ -33,7 +33,6 @@ from custom_components.ontario_energy_pricing.const import (
     CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
     CONF_DEMAND_HISTORY_SIZE,
     CONF_LOCATION,
-    CONF_OUTAGE_CAPACITY_THRESHOLD,
     CONF_OUTAGE_COUNT_THRESHOLD,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
@@ -46,7 +45,6 @@ LOCATION = "oakville"  # a key in LOCATION_TO_ZONE / LOCATION_OPTIONS
 
 # Distinct custom values that are inside THRESHOLD_BOUNDS for every threshold.
 CUSTOM_THRESHOLDS: dict[str, float | int] = {
-    CONF_OUTAGE_CAPACITY_THRESHOLD: 725.5,
     CONF_OUTAGE_COUNT_THRESHOLD: 11,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD: 18.5,
     CONF_SHADOW_PRICE_MAX_THRESHOLD: 42.0,
@@ -305,7 +303,6 @@ async def test_options_flow_saves_all_custom_thresholds(hass: HomeAssistant) -> 
 @pytest.mark.parametrize(
     ("key", "invalid_value"),
     [
-        (CONF_OUTAGE_CAPACITY_THRESHOLD, -1.0),
         (CONF_DEMAND_HISTORY_SIZE, 4),
         (CONF_DEMAND_HISTORY_SIZE, 289),
     ],
@@ -497,8 +494,6 @@ async def test_options_flow_remove_window_preserves_custom_thresholds(
 @pytest.mark.parametrize(
     ("key", "boundary_value"),
     [
-        (CONF_OUTAGE_CAPACITY_THRESHOLD, 0.0),
-        (CONF_OUTAGE_CAPACITY_THRESHOLD, 10000.0),
         (CONF_DEMAND_HISTORY_SIZE, 5),
         (CONF_DEMAND_HISTORY_SIZE, 288),
     ],
@@ -506,7 +501,7 @@ async def test_options_flow_remove_window_preserves_custom_thresholds(
 async def test_options_flow_accepts_threshold_bounds(
     hass: HomeAssistant, key: str, boundary_value: float
 ) -> None:
-    """Threshold bounds are inclusive for outage capacity and demand history."""
+    """Threshold bounds are inclusive for demand history."""
     entry = await _create_entry(hass)
     options = await _open_options_flow(hass, entry)
     options = cast(

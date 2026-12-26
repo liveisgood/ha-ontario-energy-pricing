@@ -55,7 +55,6 @@ The **Configure** flow also exposes the thresholds behind the advisory binary se
 
 | Option | Default | Range | Affects |
 | --- | --- | --- | --- |
-| Outage Capacity Threshold | 500 MW | 0-10000 MW | None (legacy option; the IESO outage feed carries no MW capacity) |
 | Outage Count Threshold | 5 | 0-100 | Grid Stressed |
 | Average Shadow Price Threshold | 10 $/MWh | 0-1000 $/MWh | Grid Stressed, Congestion Pricing |
 | Maximum Shadow Price Threshold | 20 $/MWh | 0-1000 $/MWh | Congestion Pricing |
