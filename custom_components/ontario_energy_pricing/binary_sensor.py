@@ -33,6 +33,7 @@ from .const import (
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
     DOMAIN,
     resolve_thresholds,
+    resolve_window_hours,
 )
 from .coordinator import (
     OntarioEnergyPricingCoordinator,
@@ -221,8 +222,12 @@ async def async_setup_entry(
     if not hasattr(coordinator, "recent_prices"):
         coordinator.recent_prices = deque(maxlen=27)  # ~2 hours at 4.5 min intervals
 
-    # Read cheapest window configs from options (list of dicts with name/hours)
-    windows: list[dict] = entry.options.get(CONF_CHEAPEST_WINDOWS, [])
+    # Read cheapest window configs (list of dicts with name/hours). Stored
+    # options take precedence; legacy entries that never opened the options
+    # flow keep their windows in the initial config data.
+    windows: list[dict] = entry.options.get(CONF_CHEAPEST_WINDOWS)
+    if windows is None:
+        windows = entry.data.get(CONF_CHEAPEST_WINDOWS, [])
 
     entities: list[BinarySensorEntity] = []
 
@@ -261,11 +266,14 @@ class OntarioCheapestHoursBinarySensor(
         """Initialize the sensor."""
         super().__init__(coordinator)
         self._window_config = window_config
+        # Shared resolver: legacy windows without a usable window_hours fall
+        # back to DEFAULT_WINDOW_HOURS instead of a hard-coded value.
+        self._window_hours = resolve_window_hours(window_config)
         self._attr_unique_id = f"{DOMAIN}_cheapest_hours_{window_config['name']}"
         self._attr_translation_key = "cheapest_hours"
         self._attr_translation_placeholders = {
             "name": window_config["name"],
-            "hours": str(window_config.get("window_hours", 16)),
+            "hours": str(self._window_hours),
         }
 
     @property
@@ -282,7 +290,7 @@ class OntarioCheapestHoursBinarySensor(
         view = _cheapest_window_view(
             data,
             getattr(self.coordinator, "hass", None),
-            self._window_config.get("window_hours", 16),
+            self._window_hours,
         )
         if view is None:
             return None
@@ -297,7 +305,7 @@ class OntarioCheapestHoursBinarySensor(
         view = _cheapest_window_view(
             data,
             getattr(self.coordinator, "hass", None),
-            self._window_config.get("window_hours", 16),
+            self._window_hours,
         )
         if view is None:
             return None
@@ -844,9 +852,10 @@ class OntarioDemandAnomalyBinarySensor(
         if not data or not data.demand_zonal:
             return None
 
-        # All zone entries for the latest interval share the same timestamp.
+        # Interval cache keys on the newest timestamp across zone rows, never
+        # on row order: a stale first row must not mask a fresh interval.
         demand_data = data.demand_zonal.demand_data
-        latest_ts = demand_data[0].timestamp if demand_data else None
+        latest_ts = max((z.timestamp for z in demand_data), default=None)
 
         # Return the cached result for the interval we already evaluated, so
         # repeated calls (state, icon, attributes) don't re-append duplicates.
@@ -898,10 +907,8 @@ class OntarioDemandAnomalyBinarySensor(
         total_demand = sum(
             zone_data.demand_mw for zone_data in data.demand_zonal.demand_data
         )
-        latest_ts = (
-            data.demand_zonal.demand_data[0].timestamp
-            if data.demand_zonal.demand_data
-            else None
+        latest_ts = max(
+            (z.timestamp for z in data.demand_zonal.demand_data), default=None
         )
         history_list = list(self._recent_total_demand)
         # Detection compares the current interval against *previous* intervals.

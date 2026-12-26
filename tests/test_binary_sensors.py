@@ -10,11 +10,13 @@ from custom_components.ontario_energy_pricing import binary_sensor
 from custom_components.ontario_energy_pricing.const import (
     CONF_ARBITRAGE_SPREAD_THRESHOLD,
     CONF_BINDING_CONSTRAINTS_THRESHOLD,
+    CONF_CHEAPEST_WINDOWS,
     CONF_DEMAND_ANOMALY_THRESHOLD_PERCENT,
     CONF_DEMAND_HISTORY_SIZE,
     CONF_OUTAGE_COUNT_THRESHOLD,
     CONF_SHADOW_PRICE_AVERAGE_THRESHOLD,
     CONF_SHADOW_PRICE_MAX_THRESHOLD,
+    DEFAULT_WINDOW_HOURS,
 )
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
     IESODemandZonalData,
@@ -936,6 +938,148 @@ def test_select_next_cheapest_hours_orders_and_breaks_ties() -> None:
     ]
 
     assert select_next_cheapest_hours([today], 0, "2026-01-15", 14) == []
+
+
+# --- P2-06: cheapest-windows config fallback (options -> entry.data) ---
+
+
+def _make_setup_entry(options: dict, data: dict) -> SimpleNamespace:
+    """Build a config-entry stub for binary_sensor.async_setup_entry."""
+    return SimpleNamespace(
+        runtime_data=_make_coordinator(SimpleNamespace()),
+        options=options,
+        data=data,
+    )
+
+
+async def test_cheapest_windows_fall_back_to_entry_data() -> None:
+    """Legacy entries keep their windows when options lacks the key."""
+    entry = _make_setup_entry(
+        {},
+        {CONF_CHEAPEST_WINDOWS: [{"name": "Legacy", "window_hours": 3}]},
+    )
+    added: list = []
+    await binary_sensor.async_setup_entry(SimpleNamespace(), entry, added.extend)
+    cheapest = [
+        entity
+        for entity in added
+        if isinstance(entity, binary_sensor.OntarioCheapestHoursBinarySensor)
+    ]
+    assert len(cheapest) == 1
+    assert cheapest[0].unique_id == "ontario_energy_pricing_cheapest_hours_Legacy"
+
+
+async def test_cheapest_windows_options_take_precedence_over_entry_data() -> None:
+    """Stored options always win over the initial config data."""
+    entry = _make_setup_entry(
+        {CONF_CHEAPEST_WINDOWS: [{"name": "From Options"}]},
+        {CONF_CHEAPEST_WINDOWS: [{"name": "From Data"}]},
+    )
+    added: list = []
+    await binary_sensor.async_setup_entry(SimpleNamespace(), entry, added.extend)
+    cheapest = [
+        entity
+        for entity in added
+        if isinstance(entity, binary_sensor.OntarioCheapestHoursBinarySensor)
+    ]
+    assert [entity.unique_id for entity in cheapest] == [
+        "ontario_energy_pricing_cheapest_hours_From Options"
+    ]
+
+
+async def test_cheapest_windows_missing_everywhere_adds_no_window_sensors() -> None:
+    """No windows in options or data registers only the six special sensors."""
+    entry = _make_setup_entry({}, {})
+    added: list = []
+    await binary_sensor.async_setup_entry(SimpleNamespace(), entry, added.extend)
+    assert not any(
+        isinstance(entity, binary_sensor.OntarioCheapestHoursBinarySensor)
+        for entity in added
+    )
+    assert len(added) == 6
+
+
+# --- P2-04 (continued): shared window-hours resolver in binary sensors ---
+
+
+def test_cheapest_hours_window_defaults_through_shared_resolver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A legacy window without window_hours defaults to DEFAULT_WINDOW_HOURS."""
+    fixed_now = datetime(2026, 1, 15, 13, 30, tzinfo=ZoneInfo("America/Toronto"))
+    monkeypatch.setattr(binary_sensor, "_local_now", lambda hass: fixed_now)
+
+    forecast = _priced_forecast("2026-01-15", {14: 1.0})
+    sensor = binary_sensor.OntarioCheapestHoursBinarySensor(
+        _make_coordinator(SimpleNamespace(forecast_today=forecast, delivery_hour=14)),
+        {"name": "Legacy"},
+    )
+
+    attrs = sensor.extra_state_attributes
+    assert attrs is not None
+    assert attrs["num_cheapest_hours"] == DEFAULT_WINDOW_HOURS
+    assert sensor._attr_translation_placeholders["hours"] == str(DEFAULT_WINDOW_HOURS)
+
+
+def test_window_hours_fallback_not_hardcoded_in_binary_sensor() -> None:
+    """binary_sensor.py must use the shared resolver, never a hard-coded 16."""
+    with open(
+        "custom_components/ontario_energy_pricing/binary_sensor.py",
+        "r",
+    ) as f:
+        code = f.read()
+    assert 'get("window_hours", 16)' not in code
+    assert "resolve_window_hours" in code
+
+
+# --- P2-08: demand staleness standardized on max(timestamp) ---
+
+
+def test_demand_anomaly_staleness_uses_latest_timestamp() -> None:
+    """Mixed-timestamp rows key the interval cache on the newest timestamp."""
+    sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(SimpleNamespace(demand_zonal=None))
+    )
+    stale = datetime(2026, 1, 15, 11, 55)
+    latest = datetime(2026, 1, 15, 12, 5)
+    sensor.coordinator.data = SimpleNamespace(
+        demand_zonal=IESODemandZonalData(
+            demand_data=[
+                IESODemandZoneData(zone="TORONTO", timestamp=stale, demand_mw=100.0),
+                IESODemandZoneData(zone="OTTAWA", timestamp=latest, demand_mw=50.0),
+            ]
+        )
+    )
+    assert sensor.is_on is False
+    assert sensor._last_demand_ts == latest
+
+
+def test_demand_anomaly_dedupes_reordered_rows_with_stale_first_row() -> None:
+    """A re-poll whose first row is stale must not append a duplicate interval."""
+    sensor = binary_sensor.OntarioDemandAnomalyBinarySensor(
+        _make_coordinator(SimpleNamespace(demand_zonal=None))
+    )
+    ts = datetime(2026, 1, 15, 12, 0)
+    stale = datetime(2026, 1, 15, 11, 55)
+
+    def set_rows(rows: list) -> None:
+        sensor.coordinator.data = SimpleNamespace(
+            demand_zonal=IESODemandZonalData(demand_data=rows)
+        )
+
+    set_rows([IESODemandZoneData(zone="TORONTO", timestamp=ts, demand_mw=100.0)])
+    assert sensor.is_on is False
+    assert len(sensor._recent_total_demand) == 1
+
+    # Same interval re-polled with a stale row first: max(timestamp) dedupes.
+    set_rows(
+        [
+            IESODemandZoneData(zone="WEST", timestamp=stale, demand_mw=1.0),
+            IESODemandZoneData(zone="TORONTO", timestamp=ts, demand_mw=100.0),
+        ]
+    )
+    assert sensor.is_on is False
+    assert len(sensor._recent_total_demand) == 1
 
 
 if __name__ == "__main__":
