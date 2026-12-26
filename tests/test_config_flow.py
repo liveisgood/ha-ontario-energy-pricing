@@ -17,6 +17,7 @@ window add/remove steps.
 
 from __future__ import annotations
 
+import logging
 from typing import Any, cast
 from unittest.mock import AsyncMock, patch
 
@@ -714,3 +715,73 @@ async def test_config_flow_reconfigure_updates_options(hass: HomeAssistant) -> N
     assert stored.options[CONF_ADMIN_FEE] == 2.75
     assert stored.options[CONF_LOCATION] == LOCATION
     assert stored.options[CONF_CHEAPEST_WINDOWS] == []
+
+
+@pytest.mark.asyncio
+async def test_debug_logs_do_not_leak_location_or_full_dumps(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Flow debug logs must never contain the configured location verbatim."""
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ontario_energy_pricing.const"
+    )
+
+    with (
+        patch(
+            "custom_components.ontario_energy_pricing.async_setup_entry",
+            new=AsyncMock(return_value=True),
+        ),
+        patch(
+            "custom_components.ontario_energy_pricing.async_unload_entry",
+            new=AsyncMock(return_value=True),
+        ),
+    ):
+        result = await _start_user_flow(hass)
+        result = await _complete_user_step(
+            hass, result, {CONF_ADMIN_FEE: 1.45, CONF_LOCATION: LOCATION}
+        )
+        result = await _finish_setup_windows(hass, result)
+        assert result["type"] is FlowResultType.CREATE_ENTRY
+        await hass.async_block_till_done()
+
+    scoped = [
+        record
+        for record in caplog.records
+        if record.name.startswith("custom_components.ontario_energy_pricing")
+    ]
+    assert scoped, "expected scoped debug logging during the flow"
+    for record in scoped:
+        message = record.getMessage()
+        assert LOCATION not in message, f"location leaked into log: {message}"
+        assert "'location'" not in message, f"raw mapping dumped: {message}"
+
+
+@pytest.mark.asyncio
+async def test_options_flow_debug_logs_do_not_leak(
+    hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Opening/completing the options flow must not dump entry data/options."""
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ontario_energy_pricing.const"
+    )
+
+    entry = await _create_entry(hass)
+    form = await _open_options_flow(hass, entry)
+    defaults = form["data_schema"]({})
+    completed = cast(
+        FlowResultDict,
+        await hass.config_entries.options.async_configure(form["flow_id"], defaults),
+    )
+    assert completed["type"] is FlowResultType.CREATE_ENTRY
+    await hass.async_block_till_done()
+
+    scoped = [
+        record
+        for record in caplog.records
+        if record.name.startswith("custom_components.ontario_energy_pricing")
+    ]
+    assert scoped, "expected scoped debug logging around the options flow"
+    for record in scoped:
+        message = record.getMessage()
+        assert LOCATION not in message, f"location leaked into log: {message}"
+        assert "'location'" not in message, f"raw mapping dumped: {message}"

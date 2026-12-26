@@ -86,11 +86,12 @@ async def async_setup_entry(
 ) -> bool:
     """Set up Ontario Energy Pricing from a config entry."""
     LOGGER.debug(
-        "[INIT] async_setup_entry called: entry_id=%s, data=%s, options=%s, version=%s",
+        "[INIT] async_setup_entry called: entry_id=%s, version=%s, data_keys=%s,"
+        " options_keys=%s",
         entry.entry_id,
-        entry.data,
-        entry.options,
         entry.version,
+        ", ".join(sorted(entry.data.keys())),
+        ", ".join(sorted(entry.options.keys())),
     )
 
     # Read admin_fee from options (set by options flow) with fallback to data
@@ -101,9 +102,9 @@ async def async_setup_entry(
     location = entry.options.get(CONF_LOCATION, entry.data.get(CONF_LOCATION))
     thresholds = resolve_thresholds(entry.options)
     LOGGER.debug(
-        "[INIT] Creating coordinator with admin_fee=%s, location=%s, thresholds=%s",
+        "[INIT] Creating coordinator with admin_fee=%s, location_set=%s, thresholds=%s",
         admin_fee,
-        location,
+        location is not None,
         thresholds,
     )
 
