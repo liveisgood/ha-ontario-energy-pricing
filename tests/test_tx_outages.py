@@ -94,6 +94,72 @@ THREE_OUTAGE_XML = make_outage_xml(
 EMPTY_XML = make_outage_xml([])
 
 
+# One outage per documented IESO lifecycle status (report help:
+# https://reports-public.ieso.ca/docrefs/helpfile/TxOutagesTodayAll_h1.pdf).
+# FORT WILLIAM / FORT FRANCES / FORT ERIE / THUNDER map to NORTHWEST,
+# HURON to WEST, BRUCE to BRUCE, B5G to UNKNOWN.
+LIFECYCLE_OUTAGE_XML = make_outage_xml(
+    [
+        {
+            "id": "1-00000001",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "FORT WILLIAM", "type": "LINE"}],
+            "status": "IMPL",
+        },
+        {
+            "id": "1-00000002",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "FORT FRANCES", "type": "TRANSFORMER"}],
+            "status": "AA",
+        },
+        {
+            "id": "1-00000003",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "FORT ERIE", "type": "LINE"}],
+            "status": "FA",
+        },
+        {
+            "id": "1-00000004",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "THUNDER", "type": "LINE"}],
+            "status": "SUB",
+        },
+        {
+            "id": "1-00000005",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "HURON", "type": "LINE"}],
+            "status": "STDY",
+        },
+        {
+            "id": "1-00000006",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "BRUCE", "type": "GENERATOR"}],
+            "status": "RISK",
+        },
+        {
+            "id": "1-00000007",
+            "planned_start": "2026-06-14T06:00:00",
+            "planned_end": "2026-06-14T18:00:00",
+            "priority": "F",
+            "equipment": [{"name": "B5G", "type": "LINE"}],
+            "status": "IMPL",
+        },
+    ]
+)
+
+
 def test_parse_tx_outages_xml():
     client = IESOTxOutagesClient(MagicMock())
     data = client._parse_xml(SAMPLE_XML)
@@ -154,6 +220,43 @@ def test_empty_outages():
     assert len(data.outages) == 0
     assert data.get_active_outages() == []
     print("✅ test_empty_outages passed")
+
+
+def test_active_status_constant_is_single_source_of_truth():
+    """One constant defines 'active'; both counting paths filter through it."""
+    from custom_components.ontario_energy_pricing.ieso_tx_outages import (
+        ACTIVE_OUTAGE_STATUSES,
+    )
+
+    # IESO documents the lifecycle SUB -> STDY -> NEG -> AA -> RISK -> FA ->
+    # IMPL; only IMPL means the equipment is actually out of service.
+    # ACTIVE/IN_PROGRESS are defensive aliases this feed does not document.
+    assert ACTIVE_OUTAGE_STATUSES == frozenset({"IMPL", "ACTIVE", "IN_PROGRESS"})
+
+    client = IESOTxOutagesClient(MagicMock())
+    data = client._parse_xml(LIFECYCLE_OUTAGE_XML)
+
+    active = data.get_active_outages()
+    assert len(active) == 2  # Both IMPL rows
+    assert all(o.status in ACTIVE_OUTAGE_STATUSES for o in active)
+
+    # The zone path must filter by the same constant instead of counting
+    # every status recorded for the zone.
+    northwest = data.get_outages_by_zone("NORTHWEST")
+    assert len(northwest) == 4  # IMPL, AA, FA, SUB all in the zone
+    northwest_active = data.get_active_outages_by_zone("NORTHWEST")
+    assert len(northwest_active) == 1
+    assert northwest_active[0].status == "IMPL"
+
+
+def test_pre_implementation_statuses_are_not_active():
+    """AA/FA/STDY/SUB/RISK/NEG are approval or study states, not active."""
+    from custom_components.ontario_energy_pricing.ieso_tx_outages import (
+        ACTIVE_OUTAGE_STATUSES,
+    )
+
+    for status in ("SUB", "STDY", "NEG", "AA", "RISK", "FA"):
+        assert status not in ACTIVE_OUTAGE_STATUSES
 
 
 if __name__ == "__main__":

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
@@ -617,6 +618,48 @@ class TestIntertieLMPSensor:
         assert sensor.native_value is None
         assert sensor.extra_state_attributes == {}
 
+    def test_latest_price_per_point_across_hours_and_order(
+        self, mock_coordinator
+    ) -> None:
+        """Latest-per-point picks max (hour, interval) regardless of row order."""
+
+        def point(
+            name: str, hour: int, interval: int, lmp_mwh: float
+        ) -> IESOIntertieLMP:
+            return IESOIntertieLMP(
+                intertie_point=name,
+                delivery_date="2026-04-12",
+                delivery_hour=hour,
+                interval=interval,
+                lmp_mwh=lmp_mwh,
+                flag="",
+            )
+
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            intertie_lmp=IESOIntertieLMPData(
+                delivery_date="2026-04-12",
+                delivery_hour=15,
+                created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
+                lmp_data=[
+                    point("EC.QUEBEC:LMP", 14, 3, 20.0),
+                    point("EC.MARITIMES_NYSI:LMP", 15, 2, 45.0),
+                    point("EC.QUEBEC:LMP", 15, 1, 60.0),
+                    point("EC.MARITIMES_NYSI:LMP", 14, 12, 35.0),
+                ],
+            ),
+        )
+        sensor = OntarioIntertieLMPSensor(mock_coordinator)
+        assert sensor.native_value == 52.5
+        attrs = sensor.extra_state_attributes
+        assert attrs["latest_prices"] == {
+            "EC.MARITIMES_NYSI:LMP": 45.0,
+            "EC.QUEBEC:LMP": 60.0,
+        }
+        assert attrs["intertie_lmp_max"] == 60.0
+        assert attrs["intertie_lmp_min"] == 45.0
+        assert attrs["intertie_lmp_spread"] == 15.0
+
 
 class TestTotalDemandSensor:
     """Tests for the total demand sensor."""
@@ -711,7 +754,7 @@ class TestOutageSensors:
     """Tests for the transmission outage count sensor."""
 
     def test_outage_count_state_and_attributes(self, mock_coordinator) -> None:
-        """Test sensor counts active outages and reports zone/total counts."""
+        """Test sensor counts active outages; zone count filters statuses too."""
         mock_coordinator.zone = "TORONTO"
         mock_coordinator.data = replace(
             mock_coordinator.data, tx_outages=_make_outages_data()
@@ -721,11 +764,52 @@ class TestOutageSensors:
         attrs = sensor.extra_state_attributes
         assert attrs["total_outages"] == 4
         assert attrs["zone"] == "TORONTO"
-        assert attrs["zone_outage_count"] == 2
+        # TORONTO has IMPL + APPROVED rows; only the IMPL row is active.
+        assert attrs["zone_outage_count"] == 1
         assert sensor.native_unit_of_measurement is None
         assert sensor._attr_suggested_display_precision == 0
         assert sensor._attr_icon == "mdi:power-plug-off"
         assert sensor.unique_id == "ontario_energy_pricing_outage_count"
+
+    def test_zone_count_filters_non_active_statuses(self, mock_coordinator) -> None:
+        """zone_outage_count counts only active outages, like the state."""
+        mock_coordinator.zone = "TORONTO"
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            tx_outages=IESOTxOutagesData(
+                delivery_date="2026-04-12",
+                created_at=datetime(2026, 4, 12, 13, 0, tzinfo=UTC),
+                outages=[
+                    IESOTxOutage(
+                        equipment_name="TORONTO NORTH",
+                        equipment_type="Line",
+                        zone="TORONTO",
+                        start_date="2026-04-12",
+                        start_time="08:00:00",
+                        end_date="2026-04-12",
+                        end_time="18:00:00",
+                        status="AA",
+                        reason="Scheduled",
+                    ),
+                    IESOTxOutage(
+                        equipment_name="TORONTO SOUTH",
+                        equipment_type="Line",
+                        zone="TORONTO",
+                        start_date="2026-04-12",
+                        start_time="08:00:00",
+                        end_date="2026-04-12",
+                        end_time="18:00:00",
+                        status="FA",
+                        reason="Scheduled",
+                    ),
+                ],
+            ),
+        )
+        sensor = OntarioOutageCountSensor(mock_coordinator)
+        assert sensor.native_value == 0
+        attrs = sensor.extra_state_attributes
+        assert attrs["total_outages"] == 2
+        assert attrs["zone_outage_count"] == 0
 
     def test_outage_sensor_missing_data(self, mock_coordinator) -> None:
         """Test the outage sensor is empty without outage data."""
@@ -867,3 +951,19 @@ class TestGridSensorFeedAgeAttributes:
         )
         sensor = OntarioRenewablePercentageSensor(mock_coordinator)
         assert "feed_last_updated" not in sensor.extra_state_attributes
+
+
+@pytest.mark.asyncio
+async def test_async_setup_entry_debug_log_does_not_dump_entry_data(
+    mock_hass, mock_config_entry, mock_coordinator, caplog
+) -> None:
+    """Setup debug logging must not dump raw entry data (location is private)."""
+    mock_config_entry.runtime_data = mock_coordinator
+    added: list[object] = []
+    with caplog.at_level(logging.DEBUG):
+        await async_setup_entry(
+            mock_hass, mock_config_entry, lambda entities: added.extend(entities)
+        )
+    assert len(added) == 16
+    messages = " ".join(record.getMessage() for record in caplog.records)
+    assert "Oakville" not in messages
