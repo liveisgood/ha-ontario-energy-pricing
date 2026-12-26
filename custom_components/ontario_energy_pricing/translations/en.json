@@ -61,7 +61,6 @@
       }
     },
     "error": {
-      "cannot_connect": "Cannot connect to IESO - check network connectivity",
       "unknown": "Unexpected error - please check logs",
       "name_required": "Sensor name is required",
       "name_duplicate": "A sensor with this name already exists"
@@ -242,6 +241,9 @@
     },
     "ieso_connection_error": {
       "message": "Cannot connect to IESO servers. Verify your internet connection."
+    },
+    "forecast_fetch_error": {
+      "message": "Failed to fetch IESO forecast data. Check your network connection to IESO or try again later."
     }
   }
 }

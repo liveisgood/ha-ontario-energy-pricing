@@ -17,6 +17,7 @@ COMPONENT_DIR = (
 )
 SENSOR_PY = COMPONENT_DIR / "sensor.py"
 BINARY_SENSOR_PY = COMPONENT_DIR / "binary_sensor.py"
+EXCEPTIONS_PY = COMPONENT_DIR / "exceptions.py"
 STRINGS_JSON = COMPONENT_DIR / "strings.json"
 EN_JSON = COMPONENT_DIR / "translations" / "en.json"
 
@@ -273,3 +274,60 @@ def test_strings_and_en_files_match() -> None:
 
 def test_strings_and_en_files_are_byte_identical() -> None:
     assert STRINGS_JSON.read_bytes() == EN_JSON.read_bytes()
+
+
+# Translation keys declared in exceptions.py (super().__init__(..., translation_key=...)).
+# Audit guard P1-01: every declared exception key must resolve in both files.
+# The expected set pins the extractor so a silent regression cannot pass vacuously.
+EXPECTED_EXCEPTION_TRANSLATION_KEYS = {
+    "xml_parse_error",
+    "lmp_fetch_error",
+    "ieso_connection_error",
+    "forecast_fetch_error",
+}
+
+
+def _extract_exception_translation_keys(py_path: Path) -> set[str]:
+    """Collect translation_key string literals passed into exception constructors."""
+    tree = ast.parse(py_path.read_text(encoding="utf-8"))
+    keys: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            for kw in node.keywords:
+                if kw.arg == "translation_key":
+                    key = _literal_str(kw.value)
+                    if key is not None:
+                        keys.add(key)
+    return keys
+
+
+EXCEPTION_TRANSLATION_KEYS = _extract_exception_translation_keys(EXCEPTIONS_PY)
+
+
+def test_exception_translation_keys_match_expected() -> None:
+    """Guard the extractor: exceptions.py must declare exactly these keys."""
+    assert EXCEPTION_TRANSLATION_KEYS == EXPECTED_EXCEPTION_TRANSLATION_KEYS
+
+
+@pytest.mark.parametrize("json_path", [STRINGS_JSON, EN_JSON], ids=["strings", "en"])
+class TestExceptionTranslations:
+    """Every exception translation_key declared in code resolves in both files."""
+
+    @pytest.mark.parametrize(
+        "key", sorted(EXPECTED_EXCEPTION_TRANSLATION_KEYS)
+    )
+    def test_exception_key_has_message(self, json_path: Path, key: str) -> None:
+        exceptions = _load_json(json_path).get("exceptions", {})
+        entry = exceptions.get(key)
+        assert entry is not None, f"{json_path.name} missing exceptions.{key}"
+        message = entry.get("message")
+        assert isinstance(message, str) and message.strip(), (
+            f"empty message for exceptions.{key}"
+        )
+
+    def test_no_stale_exception_keys(self, json_path: Path) -> None:
+        exceptions = _load_json(json_path).get("exceptions", {})
+        stale = sorted(set(exceptions) - EXPECTED_EXCEPTION_TRANSLATION_KEYS)
+        assert not stale, (
+            f"{json_path.name} has exception entries not declared in code: {stale}"
+        )
