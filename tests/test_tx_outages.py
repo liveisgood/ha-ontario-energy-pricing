@@ -2,6 +2,8 @@
 
 from unittest.mock import MagicMock
 
+import pytest
+
 from custom_components.ontario_energy_pricing.ieso_tx_outages import (
     IESOTxOutagesClient,
 )
@@ -158,6 +160,90 @@ LIFECYCLE_OUTAGE_XML = make_outage_xml(
         },
     ]
 )
+
+# Equipment names observed in the live TxOutagesTodayAll feed that resolved
+# UNKNOWN before this increment. Each name carries an unambiguous municipal/
+# regional geography, so every addition is pinned here.
+EQUIPMENT_ZONE_PINS: dict[str, str] = {
+    # Allanburg sits on the Welland Canal between Port Colborne and Thorold.
+    "ALLANBURG TS A8-D2": "NIAGARA",
+    # Bowmanville is Durham Region (same convention as Ajax/Pickering/Oshawa).
+    "BOWMANVILLE SS H2_BUS": "TORONTO",
+    "BOWMANVILLE SS R56-X520B": "TORONTO",
+    # Brantford is a south-west Ontario city.
+    "BRANTFORD TS SC3": "SOUTHWEST",
+    # Dofasco steel works: Bayfront and Kenilworth plants, Hamilton waterfront.
+    "DOFASCO BAYFRONT CTS 1X7DRA_SW": "TORONTO",
+    "DOFASCO KENILWORTH CTS 7Y6DRA": "TORONTO",
+    # Elora is in Wellington County beside Guelph.
+    "ELORA JCT 656D6V-MSO": "SOUTHWEST",
+    # Erindale and Meadowvale are Mississauga neighbourhoods.
+    "ERINDALE TS SC6": "TORONTO",
+    "MEADOWVALE TS SC2": "TORONTO",
+    # The town of Essa is the ESSA zone itself.
+    "ESSA TS SC21": "ESSA",
+    # Galt is the Cambridge district of Waterloo Region.
+    "GALT TS SC1": "SOUTHWEST",
+    # Gerrard is an east-Toronto street corridor.
+    "GERRARD TS JA2": "TORONTO",
+    # Kenora is the NORTHWEST zone hub (previously missing despite t4 usage).
+    "KENORA TS 34-K21W": "NORTHWEST",
+    # McMaster University campus load, West Hamilton.
+    "MCMASTER CTS T1_LF_DRA_SW": "TORONTO",
+    # Napanee is a Lennox & Addington town beside Kingston.
+    "NAPANEE GENERATING STATION D1D2": "EAST",
+    # Rexdale (Etobicoke) and Runnymede (Toronto) are Toronto districts.
+    "REXDALE TS SC1": "TORONTO",
+    "RUNNYMEDE TS SC1J": "TORONTO",
+    # The Nanticoke coking plant sits in Haldimand next to Niagara Falls.
+    "U.S. STEEL NANTICOKE CTS T1_LF_DRA_SW": "NIAGARA",
+    # Wallaceburg is a Chatham-Kent town.
+    "WALLACEBURG TS L35C-TEMP1": "SOUTHWEST",
+    # The Weyerhaeuser mill referenced here is the Dryden pulp/paper site.
+    "WEYERHAEUSER DRYDEN CTS T1_LF_DRA_SW": "NORTHWEST",
+}
+
+# Opaque EMS device codes, MISO wave bookings and empty/garbage names must
+# keep resolving to UNKNOWN - never guessed or silently dropped.
+OPAQUE_OR_UNMAPPED_EQUIPMENT = [
+    "A6C.ADXAJ",
+    "AK TS 659T1-A6C",
+    "BASIN RVSC 52",
+    "D3A.THXGI",
+    "MISO WAVE E0STAFFD-110.B2",
+    "X520B.BOXLE",
+    "",
+    "   ",
+    "Totally Unknown Thing",
+]
+
+
+@pytest.mark.parametrize("name,expected_zone", sorted(EQUIPMENT_ZONE_PINS.items()))
+def test_extended_equipment_names_resolve_to_their_zone(name, expected_zone):
+    """Every equipment-name added to the prefix map resolves to its zone."""
+    client = IESOTxOutagesClient(MagicMock())
+    assert client._derive_zone_from_equipment(name) == expected_zone
+
+
+@pytest.mark.parametrize("name", OPAQUE_OR_UNMAPPED_EQUIPMENT)
+def test_opaque_and_unmapped_equipment_keeps_honest_unknown(name):
+    """Codes without published geography still resolve UNKNOWN honestly."""
+    client = IESOTxOutagesClient(MagicMock())
+    assert client._derive_zone_from_equipment(name) == "UNKNOWN"
+
+
+def test_existing_known_prefix_mappings_are_not_regressed():
+    """Pre-existing pins keep resolving after the map extension."""
+    client = IESOTxOutagesClient(MagicMock())
+    derive = client._derive_zone_from_equipment
+    assert derive("FORT WILLIAM") == "NORTHWEST"
+    assert derive("FORT FRANCES") == "NORTHWEST"
+    assert derive("THUNDER BAY") == "NORTHWEST"
+    assert derive("HURON") == "WEST"
+    assert derive("BRUCE") == "BRUCE"
+    assert derive("TRAFALGAR") == "TORONTO"
+    assert derive("SUDBURY") == "NORTHEAST"
+    assert derive("B5G") == "UNKNOWN"
 
 
 def test_parse_tx_outages_xml():

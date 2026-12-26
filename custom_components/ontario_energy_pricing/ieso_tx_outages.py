@@ -221,8 +221,30 @@ class IESOTxOutagesClient:
 
     def _derive_zone_from_equipment(self, equipment_name: str) -> str:
         """Derive IESO zone from equipment name using known station prefixes."""
-        # Map common station/area prefixes to IESO zones
+        # Map common station/area prefixes to IESO zones. Names without an
+        # unambiguous published geography (EMS device codes, MISO wave bookings,
+        # generic labels) honestly resolve to UNKNOWN - never guessed.
         known_prefixes = {
+            # Live-feed equipment names with unambiguous municipal geography,
+            # each pinned by tests/test_tx_outages.py EQUIPMENT_ZONE_PINS.
+            "ALLANBURG": "NIAGARA",
+            "BOWMANVILLE": "TORONTO",
+            "BRANTFORD": "SOUTHWEST",
+            "DOFASCO": "TORONTO",
+            "ELORA": "SOUTHWEST",
+            "ERINDALE": "TORONTO",
+            "ESSA": "ESSA",
+            "GALT": "SOUTHWEST",
+            "GERRARD": "TORONTO",
+            "KENORA": "NORTHWEST",
+            "MCMASTER": "TORONTO",
+            "MEADOWVALE": "TORONTO",
+            "NAPANEE": "EAST",
+            "REXDALE": "TORONTO",
+            "RUNNYMEDE": "TORONTO",
+            "U.S. STEEL NANTICOKE": "NIAGARA",
+            "WALLACEBURG": "SOUTHWEST",
+            "WEYERHAEUSER DRYDEN": "NORTHWEST",
             "BAIN": "EAST",
             "BLDG": "TORONTO",
             "BROOK": "EAST",
