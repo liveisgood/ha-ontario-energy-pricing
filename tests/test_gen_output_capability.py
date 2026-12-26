@@ -32,7 +32,9 @@ def _outputs(*rows: tuple[str, str | None]) -> str:
         if mw is None:
             parts.append(f"<Output><Hour>{hour}</Hour></Output>")
         else:
-            parts.append(f"<Output><Hour>{hour}</Hour><EnergyMW>{mw}</EnergyMW></Output>")
+            parts.append(
+                f"<Output><Hour>{hour}</Hour><EnergyMW>{mw}</EnergyMW></Output>"
+            )
     return f"<Outputs>{''.join(parts)}</Outputs>"
 
 
@@ -65,7 +67,9 @@ def _main_generators() -> str:
     caps = "<Capabilities>" + _capability("5", "9999") + "</Capabilities>"
     parts = [
         # Two nuclear generators must aggregate within the same hour.
-        _generator("Bruce A", "NUCLEAR", _outputs(("1", "4800"), ("2", "4900"), ("3", "4700"))),
+        _generator(
+            "Bruce A", "NUCLEAR", _outputs(("1", "4800"), ("2", "4900"), ("3", "4700"))
+        ),
         # Lowercase fuel type must normalize to the uppercase sensor key.
         _generator("Bruce B", "nuclear", _outputs(("1", "200"))),
         _generator("Lambton", "GAS", _outputs(("1", "3000"))),
@@ -149,10 +153,9 @@ class TestParser:
 
     def test_invalid_hour_rows_skipped(self) -> None:
         """Non-numeric and out-of-range hours are dropped without crashing."""
-        generators = (
-            _generator("Odd", "GAS", _outputs(("abc", "1"), ("0", "2"), ("25", "3")))
-            + _generator("Fine", "GAS", _outputs(("7", "4")))
-        )
+        generators = _generator(
+            "Odd", "GAS", _outputs(("abc", "1"), ("0", "2"), ("25", "3"))
+        ) + _generator("Fine", "GAS", _outputs(("7", "4")))
         data = _client()._parse_xml(_doc(generators))
 
         assert set(data.hours) == {7}

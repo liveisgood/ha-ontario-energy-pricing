@@ -39,9 +39,7 @@ import aiohttp
 from .exceptions import IESOPredispatchError, OntarioEnergyPricingError
 from .ieso_http import describe_error, fetch_text
 
-IESO_GEN_OUTPUT_CAPABILITY_URL: Final = (
-    "https://reports-public.ieso.ca/public/GenOutputCapability/PUB_GenOutputCapability.xml"
-)
+IESO_GEN_OUTPUT_CAPABILITY_URL: Final = "https://reports-public.ieso.ca/public/GenOutputCapability/PUB_GenOutputCapability.xml"
 
 # This feed is published under the IMO schema namespace, NOT the ieso.ca
 # namespace the other IESO clients use (IESO_LMP_NAMESPACE). ElementTree
@@ -136,7 +134,11 @@ class GenOutputCapabilityClient:
             # CreatedAt is informational metadata: tolerate absence/garbage.
             created_elem = root.find(".//ns:CreatedAt", ns)
             created_at: datetime | None = None
-            if created_elem is not None and created_elem.text and created_elem.text.strip():
+            if (
+                created_elem is not None
+                and created_elem.text
+                and created_elem.text.strip()
+            ):
                 try:
                     created_at = datetime.fromisoformat(created_elem.text.strip())
                 except ValueError:
