@@ -53,6 +53,7 @@ async def async_setup_entry(
             OntarioHourAverageLMPSensor(coordinator),
             OntarioGlobalAdjustmentSensor(coordinator),
             OntarioTotalRateSensor(coordinator),
+            OntarioTotalRateCADSensor(coordinator),
             OntarioForecastTodaySensor(coordinator),
             OntarioForecastTomorrowSensor(coordinator),
             OntarioRenewablePercentageSensor(coordinator),
@@ -215,6 +216,26 @@ class OntarioTotalRateSensor(OntarioEnergyPricingSensor):
             "ga_rate": self.coordinator.data.global_adjustment,
             "admin_fee": self.coordinator.data.admin_fee,
         }
+
+
+class OntarioTotalRateCADSensor(OntarioEnergyPricingSensor):
+    """Sensor for total rate in CAD/kWh for the HA Energy Dashboard."""
+
+    _attr_icon = "mdi:scale-balance"
+    _attr_native_unit_of_measurement = "CAD/kWh"
+    # Four decimals keep cent-level resolution: 0.0001 CAD/kWh = 0.01 ¢/kWh.
+    _attr_suggested_display_precision = 4
+
+    def __init__(self, coordinator: OntarioEnergyPricingCoordinator) -> None:
+        """Initialize the CAD total rate sensor."""
+        super().__init__(coordinator, "total_rate_cad_per_kwh")
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the total rate in CAD/kWh (total_rate is in ¢/kWh)."""
+        if self.coordinator.data:
+            return self.coordinator.data.total_rate / 100
+        return None
 
 
 # =============================================================================

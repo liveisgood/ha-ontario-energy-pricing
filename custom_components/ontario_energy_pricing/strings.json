@@ -1,6 +1,5 @@
 {
   "config": {
-    "title": "Ontario Energy Pricing",
     "step": {
       "user": {
         "title": "Ontario Energy Pricing Setup",
@@ -26,6 +25,28 @@
           "remove_window": "Select an existing cheapest-hours sensor to remove, or leave it as (none) to keep all windows."
         }
       },
+      "add_window": {
+        "title": "Add Cheapest Hours Sensor",
+        "description": "Create a binary sensor that turns ON during the X cheapest forecast hours. Useful for scheduling pool pumps, EV chargers, or appliances.",
+        "data": {
+          "name": "Sensor Name (e.g., Pool Pump)",
+          "window_hours": "Number of Cheapest Hours (1-24)"
+        },
+        "data_description": {
+          "name": "Name for the cheapest-hours sensor; it is used in the entity ID and sensor name and must be unique and not empty.",
+          "window_hours": "How many of the cheapest forecast hours turn the sensor on, from 1 to 24. Default 3."
+        }
+      },
+      "remove_window": {
+        "title": "Remove Cheapest Hours Sensor",
+        "description": "Are you sure you want to remove the {name} sensor?",
+        "data": {
+          "confirm_remove": "Confirm removal"
+        },
+        "data_description": {
+          "confirm_remove": "Check to remove the selected cheapest-hours sensor. Leaving it unchecked does not remove the window."
+        }
+      },
       "reconfigure": {
         "title": "Reconfigure Ontario Energy Pricing",
         "description": "Update your Ontario Energy Pricing settings.",
@@ -41,7 +62,9 @@
     },
     "error": {
       "cannot_connect": "Cannot connect to IESO - check network connectivity",
-      "unknown": "Unexpected error - please check logs"
+      "unknown": "Unexpected error - please check logs",
+      "name_required": "Sensor name is required",
+      "name_duplicate": "A sensor with this name already exists"
     },
     "abort": {
       "already_configured": "Ontario Energy Pricing is already configured for {location}. Remove the existing config to add a new one.",
@@ -96,7 +119,7 @@
       },
       "remove_window": {
         "title": "Remove Cheapest Hours Sensor",
-        "description": "Are you sure you want to remove the '{name}' sensor?",
+        "description": "Are you sure you want to remove the {name} sensor?",
         "data": {
           "confirm_remove": "Confirm removal"
         },
@@ -146,6 +169,9 @@
       },
       "total_rate": {
         "name": "Total Rate"
+      },
+      "total_rate_cad_per_kwh": {
+        "name": "Total Rate (CAD/kWh)"
       },
       "forecast_today": {
         "name": "Forecast Today"

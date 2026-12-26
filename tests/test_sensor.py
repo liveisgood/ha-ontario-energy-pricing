@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from homeassistant.components.sensor import SensorDeviceClass, SensorStateClass
 
+from custom_components.ontario_energy_pricing import sensor as sensor_module
 from custom_components.ontario_energy_pricing.ieso_demand_zonal import (
     IESODemandZonalData,
     IESODemandZoneData,
@@ -293,6 +294,48 @@ class TestTotalRateSensor:
         """Test sensor has correct icon."""
         sensor = OntarioTotalRateSensor(mock_coordinator)
         assert sensor._attr_icon == "mdi:scale-balance"
+
+
+class TestTotalRateCADPerKwhSensor:
+    """Tests for the CAD/kWh total-rate sibling used by the Energy Dashboard."""
+
+    def test_sensor_value_is_total_rate_in_cad(self, mock_coordinator) -> None:
+        """Test the CAD value is the cents value divided by 100."""
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        # 5.241 + 6.0 + 1.45 = 12.691 ¢/kWh = 0.12691 CAD/kWh
+        assert sensor.native_value == pytest.approx(12.691 / 100)
+
+    def test_sensor_metadata(self, mock_coordinator) -> None:
+        """Test unit, state class, device class, precision and unique id."""
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        assert sensor.native_unit_of_measurement == "CAD/kWh"
+        assert sensor.device_class is None
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 4
+        assert sensor._attr_icon == "mdi:scale-balance"
+        assert sensor.translation_key == "total_rate_cad_per_kwh"
+        assert sensor.unique_id == "ontario_energy_pricing_total_rate_cad_per_kwh"
+
+    def test_sensor_missing_data(self, mock_coordinator) -> None:
+        """Test sensor returns None when coordinator data is missing."""
+        mock_coordinator.data = None
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        assert sensor.native_value is None
+
+    def test_energy_dashboard_accepts_price_unit(self, mock_coordinator) -> None:
+        """Test the unit matches the HA Energy Dashboard price-entity contract.
+
+        homeassistant/components/energy/validate.py validates a price entity's
+        unit with unit.endswith(ENERGY_PRICE_UNITS); the energy cost code then
+        reads the suffix after "/" as the usage unit.
+        """
+        from homeassistant.components.energy.validate import ENERGY_PRICE_UNITS
+
+        sensor = sensor_module.OntarioTotalRateCADSensor(mock_coordinator)
+        unit = sensor.native_unit_of_measurement
+        assert unit == "CAD/kWh"
+        assert unit.endswith(ENERGY_PRICE_UNITS)
+        assert unit.rpartition("/")[2] == "kWh"
 
 
 class TestSensorUnitConversion:
@@ -726,12 +769,13 @@ async def test_async_setup_entry_adds_all_sensors(
     await async_setup_entry(mock_hass, mock_config_entry, async_add_entities)
 
     async_add_entities.assert_called_once()
-    assert len(added) == 16
+    assert len(added) == 17
     assert [type(entity) for entity in added] == [
         OntarioCurrentLMPSensor,
         OntarioHourAverageLMPSensor,
         OntarioGlobalAdjustmentSensor,
         OntarioTotalRateSensor,
+        sensor_module.OntarioTotalRateCADSensor,
         OntarioForecastTodaySensor,
         OntarioForecastTomorrowSensor,
         OntarioRenewablePercentageSensor,
@@ -751,6 +795,7 @@ async def test_async_setup_entry_adds_all_sensors(
         "ontario_energy_pricing_hour_average_lmp",
         "ontario_energy_pricing_global_adjustment",
         "ontario_energy_pricing_total_rate",
+        "ontario_energy_pricing_total_rate_cad_per_kwh",
         "ontario_energy_pricing_forecast_today",
         "ontario_energy_pricing_forecast_tomorrow",
         "ontario_energy_pricing_renewable_percentage",

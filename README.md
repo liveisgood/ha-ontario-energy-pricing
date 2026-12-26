@@ -8,7 +8,7 @@ LMP (Locational Marginal Price) replaced HOEP on 1 May 2025 under Ontario's Mark
 
 ## What you get
 
-- Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh
+- Current LMP, hourly average LMP, Global Adjustment, and a combined total rate in ¢/kWh, plus a CAD/kWh total-rate sibling for the Home Assistant Energy Dashboard
 - A location-to-IESO-zone mapping for cities across Ontario
 - Today's predispatch price forecast and tomorrow's day-ahead forecast
 - Grid-condition sensors for renewable generation share, carbon intensity, constraint shadow prices, binding constraints, intertie LMP, total and zonal demand, outage count, and outage capacity impact
@@ -76,10 +76,15 @@ Sensor entity IDs below are the IDs you get on a fresh install. Older installs c
 | `sensor.hour_average_lmp` | Hour Average LMP | Average LMP for the current delivery hour. |
 | `sensor.global_adjustment` | Global Adjustment | Current trade-month Global Adjustment in ¢/kWh. Attribute: `trade_month`. |
 | `sensor.total_rate` | Total Rate | LMP + Global Adjustment + admin fee in ¢/kWh. Attributes: `lmp_rate`, `ga_rate`, `admin_fee`. |
+| `sensor.total_rate_cad_kwh` | Total Rate (CAD/kWh) | The same total rate in CAD/kWh (`total_rate` divided by 100), for the Home Assistant Energy Dashboard. |
 | `sensor.forecast_today` | Forecast Today | Average predispatch price for today in ¢/kWh. Attributes include minimum and maximum price hours, and the cheapest 4, 8, and 16 hours. |
 | `sensor.forecast_tomorrow` | Forecast Tomorrow | Average day-ahead price for tomorrow in ¢/kWh. Attributes follow the same shape as today's forecast. |
 
-All price sensors use `¢/kWh`, the measurement state class, and two decimal places. They deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency.
+All price sensors use the measurement state class and deliberately have no device class: Home Assistant has no suitable energy-price device class, and `¢/kWh` is not an ISO 4217 currency. The ¢/kWh sensors use two decimal places; the CAD/kWh sibling uses four decimal places to keep cent-level resolution (0.0001 CAD/kWh = 0.01 ¢/kWh).
+
+### Energy Dashboard
+
+Select `sensor.total_rate_cad_kwh` as the **Entity with current price** for your electricity grid source. It reports CAD/kWh with the measurement state class and no device class, which the Energy Dashboard accepts as an energy-price unit. Do not use `sensor.total_rate` there: its numeric value is in cents, and the Energy Dashboard reads the value as currency per kWh, which makes calculated costs 100 times too high.
 
 ### Grid-condition sensors
 

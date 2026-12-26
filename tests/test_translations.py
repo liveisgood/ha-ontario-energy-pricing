@@ -25,6 +25,7 @@ EXPECTED_SENSOR_KEYS = {
     "hour_average_lmp",
     "global_adjustment",
     "total_rate",
+    "total_rate_cad_per_kwh",
     "forecast_today",
     "forecast_tomorrow",
     "renewable_percentage",
@@ -68,6 +69,8 @@ EXPECTED_CONFIG_STEP_FIELD_KEYS = {
     "user": {"location", "admin_fee"},
     "reconfigure": {"admin_fee", "location"},
     "setup_windows": {"add_window", "remove_window"},
+    "add_window": {"name", "window_hours"},
+    "remove_window": {"confirm_remove"},
 }
 
 EXPECTED_OPTIONS_STEP_FIELD_KEYS = {
