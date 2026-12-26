@@ -10,7 +10,7 @@ fetches LMP + GA (required) and predispatch forecasts + 6 supplementary feeds
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
@@ -28,10 +28,9 @@ from custom_components.ontario_energy_pricing.exceptions import (
     IESOPredispatchError,
     IESOXMLParseError,
 )
-from custom_components.ontario_energy_pricing.ieso_gen_output import (
-    FuelOutput,
-    HourlyFuelOutput,
-    IESOGenOutputData,
+from custom_components.ontario_energy_pricing.ieso_gen_output_capability import (
+    GenOutputCapabilityData,
+    HourlyFuelTotals,
 )
 from custom_components.ontario_energy_pricing.ieso_tx_limits import IESOTxLimitsData
 from custom_components.ontario_energy_pricing.ieso_tx_outages import IESOTxOutagesData
@@ -387,17 +386,23 @@ def _basic_data(
 TORONTO = ZoneInfo("America/Toronto")
 
 
-def _gen_output_snapshot(day_offset: int = 0) -> IESOGenOutputData:
-    """Generator-output snapshot dated *day_offset* days from Toronto today."""
-    day = (datetime.now(TORONTO) + timedelta(days=day_offset)).replace(
-        hour=0, minute=0, second=0, microsecond=0
-    )
-    data = IESOGenOutputData(date=day)
-    for hour in range(1, 25):
-        data.hours[hour] = HourlyFuelOutput(
-            hour=hour,
-            fuels={"GAS": FuelOutput(fuel_type="GAS", mw=1000.0, quality=0)},
-        )
+def _capability_snapshot(
+    *,
+    feed_date: date | None = None,
+    fuels_by_hour: dict[int, dict[str, float]] | None = None,
+) -> GenOutputCapabilityData:
+    """GenOutputCapability snapshot for *feed_date* with the given hours.
+
+    Defaults mirror the live feed shape: today's date with one completed
+    hour carrying 1000 MW of gas generation.
+    """
+    if feed_date is None:
+        feed_date = datetime.now(TORONTO).date()
+    if fuels_by_hour is None:
+        fuels_by_hour = {13: {"GAS": 1000.0}}
+    data = GenOutputCapabilityData(date=feed_date)
+    for hour, fuels in fuels_by_hour.items():
+        data.hours[hour] = HourlyFuelTotals(hour=hour, fuels=dict(fuels))
     return data
 
 
@@ -426,7 +431,7 @@ async def test_coordinator_records_feed_last_updated_for_fresh_feeds(
     outages = _tx_outages_snapshot()
     coord._tx_outages_client = MagicMock(fetch=AsyncMock(return_value=outages))
     coord._gen_output_client = MagicMock(
-        fetch=AsyncMock(return_value=_gen_output_snapshot())
+        fetch=AsyncMock(return_value=_capability_snapshot())
     )
 
     result = await coord._async_update_data()
@@ -437,7 +442,7 @@ async def test_coordinator_records_feed_last_updated_for_fresh_feeds(
     assert result.feed_last_updated["gen_output"].tzinfo is not None
     # Feeds whose client returned None are not marked freshly delivered.
     assert "shadow_prices" not in result.feed_last_updated
-    # Fresh same-day generator output builds a fuel mix for the mapped hour.
+    # The latest completed delivery hour builds the fuel mix.
     assert result.fuel_mix is not None
     assert result.fuel_mix.gas_mw == 1000.0
 
@@ -494,10 +499,10 @@ async def test_coordinator_keeps_previous_on_none_supplementary_result(
 
 
 @pytest.mark.asyncio
-async def test_coordinator_stale_gen_output_keeps_previous_fuel_mix(
+async def test_coordinator_empty_capability_snapshot_keeps_previous_fuel_mix(
     mock_hass, sample_coordinator_data
 ) -> None:
-    """A yesterday-dated gen-output snapshot must not replace the fuel mix."""
+    """A snapshot without completed hours must not replace the fuel mix."""
     previous_mix = FuelMixData(
         timestamp=datetime(2026, 4, 11, 13, 0, tzinfo=UTC), gas_mw=4242.0
     )
@@ -511,12 +516,42 @@ async def test_coordinator_stale_gen_output_keeps_previous_fuel_mix(
     )
     coord.data = replace(sample_coordinator_data, fuel_mix=previous_mix)
     coord._gen_output_client = MagicMock(
-        fetch=AsyncMock(return_value=_gen_output_snapshot(day_offset=-1))
+        fetch=AsyncMock(return_value=_capability_snapshot(fuels_by_hour={}))
     )
 
     result = await coord._async_update_data()
 
     assert result.fuel_mix is previous_mix
+
+
+@pytest.mark.asyncio
+async def test_coordinator_fuel_mix_from_latest_delivery_hour(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """The latest completed delivery hour wins, with an hour-precise stamp."""
+    snapshot = _capability_snapshot(
+        feed_date=date(2026, 4, 12),
+        fuels_by_hour={9: {"GAS": 500.0}, 14: {"GAS": 1000.0, "NUCLEAR": 2000.0}},
+    )
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord._gen_output_client = MagicMock(fetch=AsyncMock(return_value=snapshot))
+
+    result = await coord._async_update_data()
+
+    assert result.fuel_mix is not None
+    assert result.fuel_mix.gas_mw == 1000.0
+    assert result.fuel_mix.nuclear_mw == 2000.0
+    # Delivery hour 14 covers [13:00, 14:00) Eastern: the timestamp marks the
+    # top of hour 14, timezone-aware in the Home Assistant configured zone.
+    assert result.fuel_mix.timestamp.tzinfo is not None
+    assert result.fuel_mix.timestamp == datetime(2026, 4, 12, 14, 0, tzinfo=TORONTO)
 
 
 def _expire_cadence(coord: OntarioEnergyPricingCoordinator, feed: str) -> None:
@@ -567,7 +602,7 @@ async def test_per_feed_cadence_refetches_only_elapsed_feed(
     outages_client = MagicMock(
         fetch=AsyncMock(side_effect=[snapshots[0], snapshots[1]])
     )
-    gen_output = _gen_output_snapshot()
+    gen_output = _capability_snapshot()
     coord = _make_coordinator(
         mock_hass,
         _mock_lmp(sample_coordinator_data),
