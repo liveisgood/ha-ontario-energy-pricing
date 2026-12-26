@@ -255,6 +255,13 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         Feeds missing from ``FEED_UPDATE_CADENCES`` default to zero,
         which keeps them due on every update (backward-compatible).
         """
+        # The day-ahead endpoint shares the predispatch report cadence:
+        # both are IESO forecast reports published on the same hourly
+        # schedule. Keeping them as separate stamp keys lets one
+        # endpoint's transient failure retry next tick without freezing
+        # the sibling for the whole window.
+        if feed == "day_ahead":
+            feed = "predispatch"
         return float(FEED_UPDATE_CADENCES.get(feed, 0))
 
     def _feed_due(self, feed: str, now: float) -> bool:
@@ -300,7 +307,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         previous = self.data
         now = time.monotonic()
         lmp_due = self._feed_due("lmp", now)
-        forecast_due = self._feed_due("predispatch", now)
+        # Each forecast endpoint is gated and stamped independently so a
+        # transient failure of one does not freeze the sibling for the
+        # whole report cadence.
+        predisp_due = self._feed_due("predispatch", now)
+        day_ahead_due = self._feed_due("day_ahead", now)
+        forecast_due = predisp_due or day_ahead_due
         supp_feeds = (
             "gen_output",
             "tx_outages",
@@ -430,23 +442,36 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
                 "intervals": list(previous.intervals),
             }
 
-        # Fetch forecast data in parallel, but allow failures. Skipped while
-        # the predispatch cadence has not elapsed; the forecasts then degrade
-        # to their last known values via _unwrap below.
+        # Fetch forecast data per endpoint, but allow failures. Each due
+        # endpoint is fetched and stamped on its own cadence: a failed
+        # endpoint stays unstamped and retries on the next tick, while a
+        # graceful ``None`` (e.g. a not-yet-published report) or a success
+        # is stamped and waits for its cadence. Endpoints inside their
+        # window are skipped and degrade to their last known values via
+        # _unwrap below.
         if forecast_due:
-            forecast_results = await asyncio.gather(
-                self._predisp_client.async_get_predispatch(),
-                self._predisp_client.async_get_day_ahead(),
+            endpoints: list[tuple[str, Any]] = []
+            if predisp_due:
+                endpoints.append(
+                    ("predispatch", self._predisp_client.async_get_predispatch())
+                )
+            if day_ahead_due:
+                endpoints.append(
+                    ("day_ahead", self._predisp_client.async_get_day_ahead())
+                )
+            results = await asyncio.gather(
+                *(coroutine for _, coroutine in endpoints),
                 return_exceptions=True,
             )
-            if not (
-                isinstance(forecast_results[0], BaseException)
-                and isinstance(forecast_results[1], BaseException)
-            ):
-                self._record_fetch("predispatch", now)
+            forecast_raw: dict[str, object] = {}
+            for (name, _coroutine), result in zip(endpoints, results):
+                forecast_raw[name] = result
+                if not isinstance(result, BaseException):
+                    self._record_fetch(name, now)
         else:
-            forecast_results = (None, None)
-        forecast_today_result, forecast_tomorrow_result = forecast_results
+            forecast_raw = {}
+        forecast_today_result = forecast_raw.get("predispatch")
+        forecast_tomorrow_result = forecast_raw.get("day_ahead")
 
         forecast_today = _unwrap(
             forecast_today_result,
@@ -599,6 +624,12 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
             demand_zonal,
             previous.demand_zonal if previous is not None else None,
         )
+        # The required LMP/GA slot succeeds or degrades as a unit: stamp
+        # both price endpoints when fresh pricing data was fetched, so the
+        # price sensors can expose how current their source is.
+        if lmp_data is not None:
+            feed_stamps["lmp"] = fetched_at
+            feed_stamps["ga"] = fetched_at
 
         try:
             return OntarioEnergyPricingData(

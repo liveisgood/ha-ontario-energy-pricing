@@ -785,3 +785,20 @@ async def test_options_flow_debug_logs_do_not_leak(
         message = record.getMessage()
         assert LOCATION not in message, f"location leaked into log: {message}"
         assert "'location'" not in message, f"raw mapping dumped: {message}"
+
+
+@pytest.mark.asyncio
+async def test_options_flow_describes_legacy_window_without_hours(
+    hass: HomeAssistant,
+) -> None:
+    """P2-04: a legacy window lacking window_hours renders the shared default."""
+    entry = await _create_entry(hass)
+    hass.config_entries.async_update_entry(
+        entry,
+        options={**entry.options, CONF_CHEAPEST_WINDOWS: [{"name": "Legacy"}]},
+    )
+    form = await _open_options_flow(hass, entry)
+    description = cast(FlowResultDict, form)["description_placeholders"][
+        "existing_windows"
+    ]
+    assert "Legacy: 3 cheapest hours" in description

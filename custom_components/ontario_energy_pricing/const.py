@@ -10,16 +10,9 @@ DOMAIN: Final = "ontario_energy_pricing"
 LOGGER = logging.getLogger(__name__)
 
 # IESO LMP (Real-Time Ontario Zonal Price) Configuration
-IESO_LMP_URL: Final = (
-    "https://reports-public.ieso.ca/public/RealtimeOntarioZonalPrice/"
-    "PUB_RealtimeOntarioZonalPrice.xml"
-)
 IESO_LMP_NAMESPACE: Final = "http://www.ieso.ca/schema"
 
 # IESO Global Adjustment Configuration
-IESO_GA_URL: Final = (
-    "https://reports-public.ieso.ca/public/GlobalAdjustment/PUB_GlobalAdjustment.xml"
-)
 IESO_GA_NAMESPACE: Final = "http://www.ieso.ca/schema"
 IESO_DEFAULT_TIMEOUT: Final = 30  # seconds
 
@@ -176,6 +169,25 @@ SENSOR_TOTAL_RATE: Final = "total_rate"
 DEFAULT_WINDOW_HOURS: Final = 3
 MIN_WINDOW_HOURS: Final = 1
 MAX_WINDOW_HOURS: Final = 24
+
+
+def resolve_window_hours(window: Mapping[str, Any] | None) -> int:
+    """Resolve a cheapest-hours window's hours with a backward-compatible default.
+
+    Missing windows, missing keys, non-numeric, boolean or out-of-range values
+    fall back to DEFAULT_WINDOW_HOURS so legacy stored windows keep working.
+    """
+    raw = window.get(CONF_WINDOW_HOURS) if isinstance(window, Mapping) else None
+    if raw is None or isinstance(raw, bool):
+        return DEFAULT_WINDOW_HOURS
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_WINDOW_HOURS
+    if not MIN_WINDOW_HOURS <= value <= MAX_WINDOW_HOURS:
+        return DEFAULT_WINDOW_HOURS
+    return value
+
 
 # IESO Zone Mapping - Map Ontario locations to IESO zones
 # Zones from: RealtimeZonalEnergyPrices feed

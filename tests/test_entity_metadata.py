@@ -28,6 +28,7 @@ from homeassistant.components.sensor import (
 from custom_components.ontario_energy_pricing import binary_sensor, sensor
 from custom_components.ontario_energy_pricing.const import (
     CONF_CHEAPEST_WINDOWS,
+    DEFAULT_WINDOW_HOURS,
     DOMAIN,
 )
 
@@ -540,7 +541,7 @@ class TestBinarySensorMetadata:
         )
         assert _entity_attr(defaulted, "translation_placeholders") == {
             "name": "Pool Pump",
-            "hours": "16",
+            "hours": str(DEFAULT_WINDOW_HOURS),
         }
 
 
