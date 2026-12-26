@@ -35,19 +35,26 @@ from custom_components.ontario_energy_pricing.ieso_tx_outages import (
 from custom_components.ontario_energy_pricing.models import FuelMixData
 from custom_components.ontario_energy_pricing.sensor import (
     OntarioBindingConstraintsSensor,
+    OntarioBiofuelGenerationSensor,
     OntarioCarbonIntensitySensor,
     OntarioCurrentLMPSensor,
     OntarioForecastTodaySensor,
     OntarioForecastTomorrowSensor,
+    OntarioGasGenerationSensor,
     OntarioGlobalAdjustmentSensor,
     OntarioHourAverageLMPSensor,
+    OntarioHydroGenerationSensor,
     OntarioIntertieLMPSensor,
+    OntarioNuclearGenerationSensor,
+    OntarioOtherGenerationSensor,
     OntarioOutageCountSensor,
     OntarioRenewablePercentageSensor,
     OntarioShadowPriceAvgSensor,
     OntarioShadowPriceMaxSensor,
+    OntarioSolarGenerationSensor,
     OntarioTotalDemandSensor,
     OntarioTotalRateSensor,
+    OntarioWindGenerationSensor,
     OntarioZonalDemandSensor,
     async_setup_entry,
 )
@@ -496,6 +503,87 @@ class TestCarbonIntensitySensor:
         assert sensor.extra_state_attributes == {}
 
 
+# (sensor class, expected MW, expected share %, icon, translation key) for the
+# _make_fuel_mix() fixture: total 13700 MW (nuclear 8000, hydro 2000, wind 500,
+# solar 100, gas 3000, biofuel 50, other 50).
+_FUEL_SENSOR_SPECS = (
+    (OntarioNuclearGenerationSensor, 8000.0, 58.4, "mdi:atom", "nuclear_generation"),
+    (OntarioHydroGenerationSensor, 2000.0, 14.6, "mdi:water", "hydro_generation"),
+    (OntarioWindGenerationSensor, 500.0, 3.6, "mdi:wind", "wind_generation"),
+    (OntarioSolarGenerationSensor, 100.0, 0.7, "mdi:solar-power", "solar_generation"),
+    (OntarioGasGenerationSensor, 3000.0, 21.9, "mdi:fire", "gas_generation"),
+    (OntarioBiofuelGenerationSensor, 50.0, 0.4, "mdi:sprout", "biofuel_generation"),
+    (OntarioOtherGenerationSensor, 50.0, 0.4, "mdi:flash", "other_generation"),
+)
+
+
+class TestFuelGenerationSensors:
+    """Per-fuel generation output sensors: MW state plus share attributes."""
+
+    @pytest.mark.parametrize(
+        ("sensor_cls", "expected_mw", "expected_share", "icon", "fuel_key"),
+        _FUEL_SENSOR_SPECS,
+    )
+    def test_sensor_state_and_share(
+        self, mock_coordinator, sensor_cls, expected_mw, expected_share, icon, fuel_key
+    ) -> None:
+        """Each fuel sensor reports its MW output and share of total generation."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data, fuel_mix=_make_fuel_mix()
+        )
+        sensor = sensor_cls(mock_coordinator)
+        assert sensor.native_value == expected_mw
+        attrs = sensor.extra_state_attributes
+        assert attrs["share_percent"] == expected_share
+        assert attrs["total_mw"] == 13700.0
+        assert attrs["timestamp"] == "2026-04-12T13:00:00+00:00"
+
+    @pytest.mark.parametrize(
+        ("sensor_cls", "expected_mw", "expected_share", "icon", "fuel_key"),
+        _FUEL_SENSOR_SPECS,
+    )
+    def test_sensor_metadata(
+        self, mock_coordinator, sensor_cls, expected_mw, expected_share, icon, fuel_key
+    ) -> None:
+        """Fuel sensors declare MW units, measurement class, precision, unique IDs."""
+        sensor = sensor_cls(mock_coordinator)
+        assert sensor.native_unit_of_measurement == "MW"
+        assert sensor.device_class is None
+        assert sensor.state_class == SensorStateClass.MEASUREMENT
+        assert sensor._attr_suggested_display_precision == 1
+        assert sensor._attr_icon == icon
+        assert sensor.unique_id == f"ontario_energy_pricing_{fuel_key}"
+
+    def test_missing_fuel_mix(self, mock_coordinator) -> None:
+        """Fuel sensors report unavailable without a fuel mix."""
+        sensor = OntarioNuclearGenerationSensor(mock_coordinator)
+        assert sensor.native_value is None
+        assert sensor.extra_state_attributes == {}
+
+    def test_zero_total_share_is_none(self, mock_coordinator) -> None:
+        """A zero-total mix reports 0.0 MW and no share instead of dividing by zero."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            fuel_mix=FuelMixData(timestamp=datetime(2026, 4, 12, 13, 0, tzinfo=UTC)),
+        )
+        sensor = OntarioGasGenerationSensor(mock_coordinator)
+        assert sensor.native_value == 0.0
+        assert sensor.extra_state_attributes["share_percent"] is None
+
+    def test_fuel_sensors_expose_gen_output_age(self, mock_coordinator) -> None:
+        """Fuel sensors report when the generator-output feed last updated."""
+        mock_coordinator.data = replace(
+            mock_coordinator.data,
+            fuel_mix=_make_fuel_mix(),
+            feed_last_updated={"gen_output": _FEED_STAMP},
+        )
+        sensor = OntarioSolarGenerationSensor(mock_coordinator)
+        assert (
+            sensor.extra_state_attributes["feed_last_updated"]
+            == _FEED_STAMP.isoformat()
+        )
+
+
 class TestShadowPriceSensors:
     """Tests for shadow-price max/avg and binding-constraint sensors."""
 
@@ -830,7 +918,7 @@ async def test_async_setup_entry_adds_all_sensors(
     await async_setup_entry(mock_hass, mock_config_entry, async_add_entities)
 
     async_add_entities.assert_called_once()
-    assert len(added) == 16
+    assert len(added) == 23
     assert [type(entity) for entity in added] == [
         OntarioCurrentLMPSensor,
         OntarioHourAverageLMPSensor,
@@ -841,6 +929,13 @@ async def test_async_setup_entry_adds_all_sensors(
         OntarioForecastTomorrowSensor,
         OntarioRenewablePercentageSensor,
         OntarioCarbonIntensitySensor,
+        OntarioNuclearGenerationSensor,
+        OntarioHydroGenerationSensor,
+        OntarioWindGenerationSensor,
+        OntarioSolarGenerationSensor,
+        OntarioGasGenerationSensor,
+        OntarioBiofuelGenerationSensor,
+        OntarioOtherGenerationSensor,
         OntarioShadowPriceMaxSensor,
         OntarioShadowPriceAvgSensor,
         OntarioBindingConstraintsSensor,
@@ -862,6 +957,13 @@ async def test_async_setup_entry_adds_all_sensors(
         "ontario_energy_pricing_forecast_tomorrow",
         "ontario_energy_pricing_renewable_percentage",
         "ontario_energy_pricing_carbon_intensity",
+        "ontario_energy_pricing_nuclear_generation",
+        "ontario_energy_pricing_hydro_generation",
+        "ontario_energy_pricing_wind_generation",
+        "ontario_energy_pricing_solar_generation",
+        "ontario_energy_pricing_gas_generation",
+        "ontario_energy_pricing_biofuel_generation",
+        "ontario_energy_pricing_other_generation",
         "ontario_energy_pricing_shadow_price_max",
         "ontario_energy_pricing_shadow_price_avg",
         "ontario_energy_pricing_binding_constraints",
@@ -964,6 +1066,6 @@ async def test_async_setup_entry_debug_log_does_not_dump_entry_data(
         await async_setup_entry(
             mock_hass, mock_config_entry, lambda entities: added.extend(entities)
         )
-    assert len(added) == 16
+    assert len(added) == 23
     messages = " ".join(record.getMessage() for record in caplog.records)
     assert "Oakville" not in messages
