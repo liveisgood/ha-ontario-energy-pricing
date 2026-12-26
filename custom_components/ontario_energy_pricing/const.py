@@ -26,6 +26,25 @@ IESO_DEFAULT_TIMEOUT: Final = 30  # seconds
 # Update Intervals (seconds)
 UPDATE_INTERVAL_LMP: Final = 270  # 4 minutes 30 seconds
 
+# Per-feed polling cadences (seconds). The DataUpdateCoordinator still ticks
+# at UPDATE_INTERVAL_LMP, but each feed is only re-fetched once its own
+# cadence has elapsed; feeds inside their window reuse the last known value.
+# IESO publishes the feeds at different native rates, so the best-effort
+# supplementary feeds refresh far less often than the price feeds.
+CADENCE_FAST: Final = UPDATE_INTERVAL_LMP  # LMP / Global Adjustment (~5-min feeds)
+
+FEED_UPDATE_CADENCES: Final[dict[str, int]] = {
+    "lmp": CADENCE_FAST,
+    "ga": CADENCE_FAST,
+    "predispatch": 1800,  # day-ahead / hour-ahead reports: refreshed roughly hourly
+    "gen_output": 1800,  # actual fuel-mix generation: hourly actuals
+    "shadow_prices": 1800,  # shadow-price report cadence
+    "tx_limits": 1800,  # zonal transfer-limit report cadence
+    "intertie_lmp": 900,  # intertie zonal prices; underlying data updates ~5-minutely
+    "demand_zonal": 900,  # zonal demand; underlying data updates ~5-minutely
+    "tx_outages": 3600,  # outage-status report: refreshed a few times a day
+}
+
 # Default Values
 DEFAULT_ADMIN_FEE: Final = 0.0
 

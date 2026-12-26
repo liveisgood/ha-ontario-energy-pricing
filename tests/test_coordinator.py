@@ -359,6 +359,8 @@ async def test_coordinator_required_failure_counter_resets_after_success(
     fresh = await coord._async_update_data()
     coord.data = fresh
     coord._lmp_client = lmp_failure
+    # Let the fast pricing slot elapse so the failure path runs again.
+    _expire_cadence(coord, "lmp")
 
     assert await coord._async_update_data() is fresh
 
@@ -461,6 +463,8 @@ async def test_coordinator_keeps_feed_stamp_when_feed_fails(
     coord._tx_outages_client = MagicMock(
         fetch=AsyncMock(side_effect=ConnectionResetError("connection reset by peer"))
     )
+    # Let the outage feed's cadence elapse so the failure path runs again.
+    _expire_cadence(coord, "tx_outages")
     second = await coord._async_update_data()
 
     assert second.tx_outages is outages
@@ -512,3 +516,130 @@ async def test_coordinator_stale_gen_output_keeps_previous_fuel_mix(
     result = await coord._async_update_data()
 
     assert result.fuel_mix is previous_mix
+
+
+def _expire_cadence(coord: OntarioEnergyPricingCoordinator, feed: str) -> None:
+    """Make one feed's cadence elapsed by rewinding its fetch timestamp."""
+    assert feed in coord._feed_fetched_at, f"{feed} was never recorded as fetched"
+    coord._feed_fetched_at[feed] -= 100_000.0
+
+
+@pytest.mark.asyncio
+async def test_per_feed_cadence_skips_undue_feeds_on_immediate_reread(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """An immediate second update serves the previous snapshot without any fetch."""
+    outages = _tx_outages_snapshot()
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord._tx_outages_client = MagicMock(fetch=AsyncMock(return_value=outages))
+
+    first = await coord._async_update_data()
+    lmp_calls_after_first = coord._lmp_client.async_get_current_lmp.await_count
+    outages_calls_after_first = coord._tx_outages_client.fetch.await_count
+    assert lmp_calls_after_first == 1
+    assert outages_calls_after_first == 1
+
+    # Mirror DataUpdateCoordinator._async_refresh, which stores the result.
+    coord.data = first
+    second = await coord._async_update_data()
+
+    # No cadence elapsed: nothing is refetched and the last snapshot is reused.
+    assert second is first
+    assert coord._lmp_client.async_get_current_lmp.await_count == 1
+    assert coord._tx_outages_client.fetch.await_count == 1
+    assert coord._gen_output_client.fetch.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_per_feed_cadence_refetches_only_elapsed_feed(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """A single feed whose cadence elapsed is refetched; the others stay put."""
+    snapshots = [_tx_outages_snapshot(), _tx_outages_snapshot()]
+    outages_client = MagicMock(
+        fetch=AsyncMock(side_effect=[snapshots[0], snapshots[1]])
+    )
+    gen_output = _gen_output_snapshot()
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+    coord._tx_outages_client = outages_client
+    coord._gen_output_client = MagicMock(fetch=AsyncMock(return_value=gen_output))
+
+    first = await coord._async_update_data()
+    assert first.tx_outages is snapshots[0]
+    gen_stamp = first.feed_last_updated["gen_output"]
+
+    coord.data = first
+    _expire_cadence(coord, "tx_outages")
+    second = await coord._async_update_data()
+
+    # Only the outage feed crossed its cadence: it advances, everything else
+    # (including the required price slot) keeps the last known values/stamps.
+    assert second.tx_outages is snapshots[1]
+    assert outages_client.fetch.await_count == 2
+    assert coord._gen_output_client.fetch.await_count == 1
+    assert coord._lmp_client.async_get_current_lmp.await_count == 1
+    assert second.fuel_mix is not None
+    assert second.feed_last_updated["gen_output"] == gen_stamp
+    assert (
+        second.feed_last_updated["tx_outages"] > first.feed_last_updated["tx_outages"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_per_feed_cadence_refetches_required_feeds_when_elapsed(
+    mock_hass, sample_coordinator_data
+) -> None:
+    """The fast LMP/GA slot is refetched once its cadence elapses."""
+    coord = _make_coordinator(
+        mock_hass,
+        _mock_lmp(sample_coordinator_data),
+        _mock_ga(
+            rate=sample_coordinator_data.global_adjustment / 100,
+            trade_month=sample_coordinator_data.trade_month,
+        ),
+    )
+
+    await coord._async_update_data()
+    _expire_cadence(coord, "lmp")
+
+    second = await coord._async_update_data()
+
+    assert coord._lmp_client.async_get_current_lmp.await_count == 2
+    assert isinstance(second, OntarioEnergyPricingData)
+    assert len(coord.recent_prices) == 2
+
+
+@pytest.mark.asyncio
+async def test_feed_cadences_cover_every_polled_feed(mock_hass) -> None:
+    """Every feed key the coordinator gates on exists in const.py."""
+    from custom_components.ontario_energy_pricing.const import FEED_UPDATE_CADENCES
+
+    coord = OntarioEnergyPricingCoordinator(mock_hass, _mock_entry(), admin_fee=1.45)
+    expected = {
+        "lmp",
+        "ga",
+        "predispatch",
+        "gen_output",
+        "tx_outages",
+        "tx_limits",
+        "shadow_prices",
+        "intertie_lmp",
+        "demand_zonal",
+    }
+    assert expected <= set(FEED_UPDATE_CADENCES)
+    for feed in expected:
+        assert coord._feed_due(feed, 1_000_000.0), f"{feed} must be due initially"

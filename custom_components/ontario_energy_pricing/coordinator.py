@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -19,6 +20,7 @@ if TYPE_CHECKING:
 
 from .const import (
     DOMAIN,
+    FEED_UPDATE_CADENCES,
     LOGGER,
     UPDATE_INTERVAL_LMP,
     get_zone_from_location,
@@ -197,6 +199,11 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         # Consecutive refreshes where a required feed failed but the previous
         # snapshot is being served (capped by REQUIRED_FEED_GRACE_UPDATES).
         self._required_failures = 0
+        # Monotonic timestamp of each feed's last completed fetch. A feed is
+        # only re-fetched once its per-feed cadence (const.py
+        # FEED_UPDATE_CADENCES) has elapsed; feeds inside their window reuse
+        # the last known value.
+        self._feed_fetched_at: dict[str, float] = {}
         self._lmp_client: IESOLMPClient | None = None
         self._ga_client: IESOGlobalAdjustmentClient | None = None
         self._predisp_client: IESOPredispatchClient | None = None
@@ -226,6 +233,22 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         """
         return get_zone_from_location(self._location or "")
 
+    def _feed_cadence(self, feed: str) -> float:
+        """Return the polling cadence in seconds for *feed*.
+
+        Feeds missing from ``FEED_UPDATE_CADENCES`` default to zero,
+        which keeps them due on every update (backward-compatible).
+        """
+        return float(FEED_UPDATE_CADENCES.get(feed, 0))
+
+    def _feed_due(self, feed: str, now: float) -> bool:
+        """Return True when *feed*'s cadence has elapsed since last fetch."""
+        return (now - self._feed_fetched_at.get(feed, 0.0)) >= self._feed_cadence(feed)
+
+    def _record_fetch(self, feed: str, now: float) -> None:
+        """Record *feed* as completed at monotonic time *now*."""
+        self._feed_fetched_at[feed] = now
+
     async def _async_setup(self) -> None:
         """Set up clients after Home Assistant is ready.
 
@@ -243,7 +266,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         self._demand_zonal_client = IESODemandZonalClient(session)
 
     async def _async_update_data(self) -> OntarioEnergyPricingData:
-        """Fetch all pricing data from IESO."""
+        """Fetch pricing data from IESO, honouring per-feed poll cadences."""
         if (
             self._lmp_client is None
             or self._ga_client is None
@@ -251,74 +274,155 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         ):
             raise UpdateFailed("IESO clients are not initialized")
 
-        # Fetch required data (LMP and GA) in parallel
-        required_results = await asyncio.gather(
-            self._lmp_client.async_get_current_lmp(),
-            self._ga_client.async_get_current_rate(),
-            return_exceptions=True,
-        )
-        lmp_result, ga_result = required_results
-
         previous = self.data
-        required_failed = isinstance(lmp_result, BaseException) or isinstance(
-            ga_result, BaseException
+        now = time.monotonic()
+        lmp_due = self._feed_due("lmp", now)
+        forecast_due = self._feed_due("predispatch", now)
+        supp_feeds = (
+            "gen_output",
+            "tx_outages",
+            "tx_limits",
+            "shadow_prices",
+            "intertie_lmp",
+            "demand_zonal",
         )
-        if required_failed:
-            self._required_failures += 1
-            if (
-                previous is not None
-                and self._required_failures <= REQUIRED_FEED_GRACE_UPDATES
+        supp_due = {feed: self._feed_due(feed, now) for feed in supp_feeds}
+        if (
+            previous is not None
+            and not lmp_due
+            and not forecast_due
+            and not any(supp_due.values())
+        ):
+            # Every feed is still inside its cadence window: serve the last
+            # known snapshot instead of re-hitting every IESO endpoint.
+            LOGGER.debug("No IESO feed cadence elapsed; serving last known data")
+            return previous
+
+        lmp_data: Any = None
+        ga_data: Any = None
+        if lmp_due:
+            # Fetch required data (LMP and GA) in parallel once the fast
+            # pricing slot is due.
+            required_results = await asyncio.gather(
+                self._lmp_client.async_get_current_lmp(),
+                self._ga_client.async_get_current_rate(),
+                return_exceptions=True,
+            )
+            lmp_result, ga_result = required_results
+
+            required_failed = isinstance(lmp_result, BaseException) or isinstance(
+                ga_result, BaseException
+            )
+            if required_failed:
+                self._required_failures += 1
+                if (
+                    previous is not None
+                    and self._required_failures <= REQUIRED_FEED_GRACE_UPDATES
+                ):
+                    failures: list[str] = []
+                    if isinstance(lmp_result, BaseException):
+                        failures.append(f"LMP: {describe_error(lmp_result)}")
+                    if isinstance(ga_result, BaseException):
+                        failures.append(f"GA: {describe_error(ga_result)}")
+                    LOGGER.warning(
+                        "IESO required feed failure %d/%d; keeping last known data (%s)",
+                        self._required_failures,
+                        REQUIRED_FEED_GRACE_UPDATES,
+                        "; ".join(failures),
+                    )
+                    return previous
+
+            # Check if LMP or GA failed
+            if isinstance(lmp_result, BaseException):
+                if isinstance(lmp_result, (IESOXMLParseError, IESOLMPError)):
+                    raise UpdateFailed(
+                        f"Error fetching IESO LMP data: {describe_error(lmp_result)}"
+                    ) from lmp_result
+                else:
+                    raise UpdateFailed(
+                        "Unexpected error fetching IESO LMP data: "
+                        f"{describe_error(lmp_result)}"
+                    ) from lmp_result
+            if isinstance(ga_result, BaseException):
+                if isinstance(ga_result, (IESOXMLParseError, IESOLMPError)):
+                    raise UpdateFailed(
+                        f"Error fetching IESO GA data: {describe_error(ga_result)}"
+                    ) from ga_result
+                else:
+                    raise UpdateFailed(
+                        "Unexpected error fetching IESO GA data: "
+                        f"{describe_error(ga_result)}"
+                    ) from ga_result
+
+            # Both required feeds succeeded; clear the stale-data grace counter.
+            self._required_failures = 0
+            lmp_data = lmp_result
+            ga_data = ga_result
+            self._record_fetch("lmp", now)
+            self._record_fetch("ga", now)
+
+            # Track rolling price history for trend / grid-stress detection.
+            self.recent_prices.append(lmp_data.current_lmp_kwh)
+
+        if lmp_data is not None:
+            required_fields: dict[str, Any] = {
+                "current_lmp_kwh": lmp_data.current_lmp_kwh,
+                "hour_average_lmp_kwh": lmp_data.hour_average_kwh,
+                "current_lmp_mwh": (
+                    lmp_data.latest_interval.lmp_mwh
+                    if lmp_data.latest_interval
+                    else 0.0
+                ),
+                "delivery_hour": lmp_data.delivery_hour,
+                "delivery_date": lmp_data.delivery_date,
+                # ga_data.rate is in $/kWh (converted from $/MWh in ieso_ga.py)
+                # Convert $/kWh to cents/kWh: multiply by 100
+                "global_adjustment": ga_data.rate * 100,
+                "trade_month": ga_data.trade_month,
+                "admin_fee": self._admin_fee,
+                "intervals": [
+                    {
+                        "interval": i.interval,
+                        "lmp_kwh": i.lmp_kwh,
+                        "lmp_mwh": i.lmp_mwh,
+                        "flag": i.flag,
+                    }
+                    for i in lmp_data.intervals
+                ],
+            }
+        else:
+            # The fast pricing slot has not elapsed: reuse the last snapshot's
+            # price fields. ``previous`` is guaranteed here — an unrecorded
+            # feed is always due, so a missing stamp can only happen on the
+            # first update, when every feed is due anyway.
+            required_fields = {
+                "current_lmp_kwh": previous.current_lmp_kwh,
+                "hour_average_lmp_kwh": previous.hour_average_lmp_kwh,
+                "current_lmp_mwh": previous.current_lmp_mwh,
+                "delivery_hour": previous.delivery_hour,
+                "delivery_date": previous.delivery_date,
+                "global_adjustment": previous.global_adjustment,
+                "trade_month": previous.trade_month,
+                "admin_fee": previous.admin_fee,
+                "intervals": list(previous.intervals),
+            }
+
+        # Fetch forecast data in parallel, but allow failures. Skipped while
+        # the predispatch cadence has not elapsed; the forecasts then degrade
+        # to their last known values via _unwrap below.
+        if forecast_due:
+            forecast_results = await asyncio.gather(
+                self._predisp_client.async_get_predispatch(),
+                self._predisp_client.async_get_day_ahead(),
+                return_exceptions=True,
+            )
+            if not (
+                isinstance(forecast_results[0], BaseException)
+                and isinstance(forecast_results[1], BaseException)
             ):
-                failures: list[str] = []
-                if isinstance(lmp_result, BaseException):
-                    failures.append(f"LMP: {describe_error(lmp_result)}")
-                if isinstance(ga_result, BaseException):
-                    failures.append(f"GA: {describe_error(ga_result)}")
-                LOGGER.warning(
-                    "IESO required feed failure %d/%d; keeping last known data (%s)",
-                    self._required_failures,
-                    REQUIRED_FEED_GRACE_UPDATES,
-                    "; ".join(failures),
-                )
-                return previous
-
-        # Check if LMP or GA failed
-        if isinstance(lmp_result, BaseException):
-            if isinstance(lmp_result, (IESOXMLParseError, IESOLMPError)):
-                raise UpdateFailed(
-                    f"Error fetching IESO LMP data: {describe_error(lmp_result)}"
-                ) from lmp_result
-            else:
-                raise UpdateFailed(
-                    "Unexpected error fetching IESO LMP data: "
-                    f"{describe_error(lmp_result)}"
-                ) from lmp_result
-        if isinstance(ga_result, BaseException):
-            if isinstance(ga_result, (IESOXMLParseError, IESOLMPError)):
-                raise UpdateFailed(
-                    f"Error fetching IESO GA data: {describe_error(ga_result)}"
-                ) from ga_result
-            else:
-                raise UpdateFailed(
-                    "Unexpected error fetching IESO GA data: "
-                    f"{describe_error(ga_result)}"
-                ) from ga_result
-
-        # Both required feeds succeeded; clear the stale-data grace counter.
-        self._required_failures = 0
-
-        lmp_data = lmp_result
-        ga_data = ga_result
-
-        # Track rolling price history for trend / grid-stress detection.
-        self.recent_prices.append(lmp_data.current_lmp_kwh)
-
-        # Fetch forecast data in parallel, but allow failures
-        forecast_results = await asyncio.gather(
-            self._predisp_client.async_get_predispatch(),
-            self._predisp_client.async_get_day_ahead(),
-            return_exceptions=True,
-        )
+                self._record_fetch("predispatch", now)
+        else:
+            forecast_results = (None, None)
         forecast_today_result, forecast_tomorrow_result = forecast_results
 
         forecast_today = _unwrap(
@@ -336,24 +440,29 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
         # LMP, zonal demand) in parallel. These are best-effort: any failure is
         # logged and the attribute keeps its last known value (or None before
         # any successful fetch) so binary sensors degrade gracefully instead of
-        # crashing the whole update.
+        # crashing the whole update. A feed whose per-feed cadence has not
+        # elapsed is skipped entirely and also degrades to its last value.
+        supp_clients: dict[str, Any] = {
+            "gen_output": self._gen_output_client,
+            "tx_outages": self._tx_outages_client,
+            "tx_limits": self._tx_limits_client,
+            "shadow_prices": self._shadow_prices_client,
+            "intertie_lmp": self._intertie_lmp_client,
+            "demand_zonal": self._demand_zonal_client,
+        }
+
+        async def _poll_supplement(feed: str) -> object:
+            """Fetch one supplementary feed unless its cadence has elapsed."""
+            client = supp_clients[feed]
+            if client is None or not supp_due[feed]:
+                return None
+            result = await client.fetch()
+            if not isinstance(result, BaseException):
+                self._record_fetch(feed, now)
+            return result
+
         supp_results = await asyncio.gather(
-            self._gen_output_client.fetch()
-            if self._gen_output_client
-            else _async_none(),
-            self._tx_outages_client.fetch()
-            if self._tx_outages_client
-            else _async_none(),
-            self._tx_limits_client.fetch() if self._tx_limits_client else _async_none(),
-            self._shadow_prices_client.fetch()
-            if self._shadow_prices_client
-            else _async_none(),
-            self._intertie_lmp_client.fetch()
-            if self._intertie_lmp_client
-            else _async_none(),
-            self._demand_zonal_client.fetch()
-            if self._demand_zonal_client
-            else _async_none(),
+            *(_poll_supplement(feed) for feed in supp_feeds),
             return_exceptions=True,
         )
         (
@@ -467,29 +576,7 @@ class OntarioEnergyPricingCoordinator(DataUpdateCoordinator[OntarioEnergyPricing
 
         try:
             return OntarioEnergyPricingData(
-                current_lmp_kwh=lmp_data.current_lmp_kwh,
-                hour_average_lmp_kwh=lmp_data.hour_average_kwh,
-                current_lmp_mwh=(
-                    lmp_data.latest_interval.lmp_mwh
-                    if lmp_data.latest_interval
-                    else 0.0
-                ),
-                delivery_hour=lmp_data.delivery_hour,
-                delivery_date=lmp_data.delivery_date,
-                # ga_data.rate is in $/kWh (converted from $/MWh in ieso_ga.py)
-                # Convert $/kWh to cents/kWh: multiply by 100
-                global_adjustment=ga_data.rate * 100,
-                trade_month=ga_data.trade_month,
-                admin_fee=self._admin_fee,
-                intervals=[
-                    {
-                        "interval": i.interval,
-                        "lmp_kwh": i.lmp_kwh,
-                        "lmp_mwh": i.lmp_mwh,
-                        "flag": i.flag,
-                    }
-                    for i in lmp_data.intervals
-                ],
+                **required_fields,
                 forecast_today=forecast_today,
                 forecast_tomorrow=forecast_tomorrow,
                 fuel_mix=fuel_mix,

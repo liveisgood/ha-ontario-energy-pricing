@@ -291,3 +291,38 @@ if __name__ == "__main__":
     print("✅ test_hyphen_and_extra_whitespace_normalization passed")
 
     print("\n🎉 All tests passed!")
+
+
+FEED_UPDATE_CADENCES = namespace["FEED_UPDATE_CADENCES"]
+CADENCE_FAST = namespace["CADENCE_FAST"]
+
+
+def test_feed_update_cadences_are_positive_ints():
+    """Every per-feed cadence is a positive whole number of seconds."""
+    assert FEED_UPDATE_CADENCES, "cadence mapping must not be empty"
+    for feed, seconds in FEED_UPDATE_CADENCES.items():
+        assert isinstance(seconds, int), feed
+        assert seconds > 0, feed
+
+
+def test_fast_cadence_matches_legacy_update_interval():
+    """The fast (LMP/GA) cadence stays at the legacy UPDATE_INTERVAL_LMP."""
+    assert CADENCE_FAST == namespace["UPDATE_INTERVAL_LMP"] == 270
+    assert FEED_UPDATE_CADENCES["lmp"] == CADENCE_FAST
+    assert FEED_UPDATE_CADENCES["ga"] == CADENCE_FAST
+
+
+def test_slow_feeds_poll_less_often_than_fast_cadence():
+    """Best-effort feeds refresh far less often than the price feeds."""
+    slow = {
+        "predispatch",
+        "gen_output",
+        "shadow_prices",
+        "tx_limits",
+        "intertie_lmp",
+        "demand_zonal",
+        "tx_outages",
+    }
+    assert slow <= set(FEED_UPDATE_CADENCES)
+    for feed in slow:
+        assert FEED_UPDATE_CADENCES[feed] >= 900, feed
