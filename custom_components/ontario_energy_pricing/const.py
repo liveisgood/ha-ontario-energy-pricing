@@ -318,6 +318,8 @@ def get_zone_from_location(location: str) -> str:
         if _normalize_location(city) in normalized:
             return zone
 
-    # Default to Toronto (most populous)
-    LOGGER.warning("Unknown location '%s', defaulting to TORONTO zone", location)
+    # Default to Toronto (most populous). Never log the raw location: it is
+    # user-supplied and may embed personal information, so the warning reports
+    # only the zone-resolution outcome.
+    LOGGER.warning("Location did not match any known city; defaulting to TORONTO zone")
     return "TORONTO"
