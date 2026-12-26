@@ -72,6 +72,13 @@ def build_threshold_schema_fields(
     return fields
 
 
+def _key_summary(data: Any) -> str:
+    """Return comma-separated mapping keys for leak-free debug logging."""
+    if isinstance(data, Mapping):
+        return ", ".join(sorted(str(key) for key in data))
+    return ""
+
+
 class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle a config flow for Ontario Energy Pricing."""
 
@@ -105,7 +112,9 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Handle the initial step."""
-        LOGGER.debug("[CONFIG_FLOW] async_step_user called, user_input=%s", user_input)
+        LOGGER.debug(
+            "[CONFIG_FLOW] async_step_user called, keys=%s", _key_summary(user_input)
+        )
 
         # Set unique ID to prevent duplicate entries
         await self.async_set_unique_id(DOMAIN)
@@ -115,20 +124,17 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             LOGGER.debug(
-                "[CONFIG_FLOW] Processing user_input: raw=%s, keys=%s",
-                user_input,
-                list(user_input.keys()),
+                "[CONFIG_FLOW] Processing user_input keys: %s",
+                _key_summary(user_input),
             )
             try:
                 self._admin_fee = user_input[CONF_ADMIN_FEE]
                 self._location = user_input[CONF_LOCATION]
 
                 LOGGER.debug(
-                    "[CONFIG_FLOW] Parsed values: admin_fee=%s (type=%s), location=%s (type=%s)",
+                    "[CONFIG_FLOW] Parsed values: admin_fee=%s (type=%s)",
                     self._admin_fee,
                     type(self._admin_fee).__name__,
-                    self._location,
-                    type(self._location).__name__,
                 )
             except (KeyError, vol.Invalid) as err:
                 LOGGER.error(
@@ -145,16 +151,12 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
 
             # Store user input, proceed to window setup
             LOGGER.debug(
-                "[CONFIG_FLOW] User completed basic setup: admin_fee=%s, location=%s",
+                "[CONFIG_FLOW] User completed basic setup: admin_fee=%s",
                 self._admin_fee,
-                self._location,
             )
             return await self.async_step_setup_windows()
 
-        LOGGER.debug(
-            "[CONFIG_FLOW] Showing user form (no input yet), schema=%s",
-            STEP_USER_DATA_SCHEMA,
-        )
+        LOGGER.debug("[CONFIG_FLOW] Showing user form (no input yet)")
         return self.async_show_form(
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
@@ -184,7 +186,10 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
                 CONF_CHEAPEST_WINDOWS: self._windows,
             }
 
-            LOGGER.debug("[CONFIG_FLOW] Creating entry with options: %s", new_options)
+            LOGGER.debug(
+                "[CONFIG_FLOW] Creating entry with option keys: %s",
+                _key_summary(new_options),
+            )
             try:
                 result = self.async_create_entry(
                     title=f"Ontario Energy Pricing - {self._location}",
@@ -302,24 +307,24 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
     ) -> FlowResult:
         """Handle reconfiguration of the integration."""
         LOGGER.debug(
-            "[CONFIG_FLOW] async_step_reconfigure called, user_input=%s",
-            user_input,
+            "[CONFIG_FLOW] async_step_reconfigure called, keys=%s",
+            _key_summary(user_input),
         )
 
         entry = self._get_reconfigure_entry()
 
         if user_input is not None:
             LOGGER.debug(
-                "[CONFIG_FLOW] Reconfigure: processing user_input=%s", user_input
+                "[CONFIG_FLOW] Reconfigure: processing keys=%s",
+                _key_summary(user_input),
             )
             try:
                 admin_fee = user_input[CONF_ADMIN_FEE]
                 location = user_input[CONF_LOCATION]
 
                 LOGGER.debug(
-                    "[CONFIG_FLOW] Reconfigure: admin_fee=%s, location=%s",
+                    "[CONFIG_FLOW] Reconfigure: admin_fee=%s",
                     admin_fee,
-                    location,
                 )
             except KeyError as err:
                 LOGGER.error(
@@ -361,9 +366,8 @@ class OntarioEnergyPricingConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
         LOGGER.debug(
-            "[CONFIG_FLOW] Reconfigure: showing form, current fee=%s, location=%s",
+            "[CONFIG_FLOW] Reconfigure: showing form, current fee=%s",
             current_fee,
-            current_location,
         )
 
         schema = vol.Schema(
@@ -412,16 +416,18 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
         )
 
         LOGGER.debug(
-            "[OPTIONS_FLOW] Initialized, entry_id=%s, data=%s",
+            "[OPTIONS_FLOW] Initialized, entry_id=%s",
             config_entry.entry_id,
-            config_entry.data,
         )
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Step 1: Manage admin fee and choose action."""
-        LOGGER.debug("[OPTIONS_FLOW] async_step_init called, user_input=%s", user_input)
+        LOGGER.debug(
+            "[OPTIONS_FLOW] async_step_init called, keys=%s",
+            _key_summary(user_input),
+        )
 
         if user_input is not None:
             self._admin_fee = float(user_input[CONF_ADMIN_FEE])
@@ -450,11 +456,12 @@ class OntarioEnergyPricingOptionsFlow(OptionsFlow):
             }
 
             LOGGER.debug(
-                "[OPTIONS_FLOW] Creating options entry with data=%s", new_options
+                "[OPTIONS_FLOW] Creating options entry with keys: %s",
+                _key_summary(new_options),
             )
             try:
                 result = self.async_create_entry(title="", data=new_options)
-                LOGGER.debug("[OPTIONS_FLOW] Options entry created: %s", result)
+                LOGGER.debug("[OPTIONS_FLOW] Options entry created")
                 return result
             except Exception as err:
                 LOGGER.error(

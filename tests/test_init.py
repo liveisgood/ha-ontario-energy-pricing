@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -157,3 +158,36 @@ async def test_async_migrate_entry_preserves_existing_options(
     assert entry.options[CONF_ADMIN_FEE] == 2.75
     assert entry.options[CONF_LOCATION] == "oakville"
     assert entry.options[CONF_CHEAPEST_WINDOWS] == []
+
+
+@pytest.mark.asyncio
+async def test_async_setup_entry_debug_logs_exclude_private_values(
+    mock_hass, mock_config_entry, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Setup debug logs must not dump entry data/options with the location."""
+    caplog.set_level(
+        logging.DEBUG, logger="custom_components.ontario_energy_pricing.const"
+    )
+    mock_hass.data = {}
+    mock_hass.config_entries.async_forward_entry_setups = AsyncMock(return_value=None)
+
+    sensitive_location = mock_config_entry.data[CONF_LOCATION]
+
+    with patch.object(
+        OntarioEnergyPricingCoordinator,
+        "async_config_entry_first_refresh",
+        new_callable=AsyncMock,
+    ):
+        assert await async_setup_entry(mock_hass, mock_config_entry) is True
+
+    scoped = [
+        record
+        for record in caplog.records
+        if record.name.startswith("custom_components.ontario_energy_pricing")
+    ]
+    assert scoped, "setup should emit debug logging"
+    for record in scoped:
+        message = record.getMessage()
+        assert sensitive_location not in message
+        assert "'location'" not in message, f"raw mapping dumped: {message}"
+        assert "'admin_fee'" not in message, f"raw mapping dumped: {message}"

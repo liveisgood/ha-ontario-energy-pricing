@@ -18,7 +18,7 @@ except ImportError:  # pragma: no cover - older HA
         async_redact_data,
     )
 
-if TYPE_CHECKING:
+if TYPE_CHECKING:  # pragma: no cover - typing-only import
     from .coordinator import OntarioEnergyPricingCoordinator
 
 # Redact user's location for privacy
@@ -36,7 +36,6 @@ async def async_get_config_entry_diagnostics(
         "entry": {
             "entry_id": entry.entry_id,
             "domain": entry.domain,
-            "title": entry.title,
             "version": entry.version,
             "data": async_redact_data(dict(entry.data), TO_REDACT),
         },

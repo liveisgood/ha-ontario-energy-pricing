@@ -106,6 +106,25 @@ def test_known_locations_map_to_correct_zone():
         )
 
 
+def test_additional_ontario_towns_map_to_correct_zone():
+    """Towns added by the demand-zone mapping extension resolve, not default."""
+    test_cases = {
+        # NORTHWEST zone (northwestern Ontario hydro/rail towns)
+        "fort frances": "NORTHWEST",
+        "Fort Frances, Ontario": "NORTHWEST",
+        "sioux lookout": "NORTHWEST",
+        # NORTHEAST zone
+        "elliot lake": "NORTHEAST",
+        # NIAGARA zone
+        "port colborne": "NIAGARA",
+    }
+    for location, expected_zone in test_cases.items():
+        result = get_zone_from_location(location)
+        assert result == expected_zone, (
+            f"Failed for '{location}': expected {expected_zone}, got {result}"
+        )
+
+
 def test_unknown_location_defaults_to_toronto():
     """Test that unknown locations default to TORONTO zone."""
     result = get_zone_from_location("Somewhere Unknown")
@@ -336,3 +355,23 @@ def test_slow_feeds_poll_less_often_than_fast_cadence():
     assert slow <= set(FEED_UPDATE_CADENCES)
     for feed in slow:
         assert FEED_UPDATE_CADENCES[feed] >= 900, feed
+
+
+def test_unknown_location_warning_does_not_log_raw_location(caplog):
+    """The fallback WARNING must report the outcome, never the input value."""
+    sensitive_location = "Zanzibar Falls, Ontario"
+    caplog.set_level(logging.WARNING)
+
+    zone = get_zone_from_location(sensitive_location)
+
+    assert zone == "TORONTO"
+    warnings = [
+        record for record in caplog.records if record.levelno >= logging.WARNING
+    ]
+    assert any("TORONTO" in record.getMessage() for record in warnings), (
+        "expected a warning when falling back to the default zone",
+    )
+    for record in warnings:
+        message = record.getMessage()
+        assert sensitive_location not in message, f"raw location leaked: {message}"
+        assert "zanzibar" not in message.lower(), f"raw location leaked: {message}"

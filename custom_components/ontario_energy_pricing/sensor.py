@@ -28,9 +28,10 @@ async def async_setup_entry(
 ) -> None:
     """Set up Ontario Energy Pricing sensors from a config entry."""
     LOGGER.debug(
-        "[SENSOR] async_setup_entry called: entry_id=%s, data=%s",
+        # Field-limited on purpose: entry.data carries the user's location,
+        # which diagnostics redacts (TO_REDACT), so logs must not dump it.
+        "[SENSOR] async_setup_entry called: entry_id=%s",
         entry.entry_id,
-        entry.data,
     )
     try:
         coordinator: OntarioEnergyPricingCoordinator = entry.runtime_data
@@ -748,7 +749,7 @@ class OntarioOutageCountSensor(OntarioGridDataSensor):
         attributes = {
             "total_outages": len(outages.outages),
             "zone": zone,
-            "zone_outage_count": len(outages.get_outages_by_zone(zone)),
+            "zone_outage_count": len(outages.get_active_outages_by_zone(zone)),
         }
         attributes.update(self._feed_age_attributes("tx_outages"))
         return attributes

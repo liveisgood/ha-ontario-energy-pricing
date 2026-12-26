@@ -131,9 +131,15 @@ class IESOLMPClient:
         assert delivery_date_elem is not None and delivery_date_elem.text
         assert delivery_hour_elem is not None and delivery_hour_elem.text
 
-        created_at = datetime.fromisoformat(created_at_elem.text)
+        try:
+            created_at = datetime.fromisoformat(created_at_elem.text)
+        except ValueError as err:
+            raise IESOLMPError(f"Invalid CreatedAt in LMP XML: {err}") from err
         delivery_date = delivery_date_elem.text.strip()
-        delivery_hour = int(delivery_hour_elem.text)
+        try:
+            delivery_hour = int(delivery_hour_elem.text)
+        except ValueError as err:
+            raise IESOLMPError(f"Invalid DELIVERYHOUR in LMP XML: {err}") from err
 
         intervals: list[IESOZonalPrice] = []
 
@@ -183,6 +189,15 @@ class IESOLMPClient:
                     )
                 except (ValueError, TypeError):
                     continue
+
+            # A matched zone carrying zero usable interval rows is a
+            # truncated or malformed payload: raise instead of yielding
+            # an empty result whose hour average reads as a fake 0.0.
+            if not intervals:
+                raise IESOLMPError(
+                    f"IESO zonal price data for {target_zone_name} "
+                    "contains no usable interval prices"
+                )
 
             # Sort intervals by interval number
             intervals.sort(key=lambda x: x.interval)

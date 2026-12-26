@@ -20,6 +20,21 @@ IESO_TX_OUTAGES_URL: Final = (
     "https://reports-public.ieso.ca/public/TxOutagesTodayAll/PUB_TxOutagesTodayAll.xml"
 )
 
+# Single source of truth for what counts as an "active" outage.
+#
+# The IESO public report help for this feed
+# (https://reports-public.ieso.ca/docrefs/helpfile/TxOutagesTodayAll_h1.pdf)
+# documents the outage-request lifecycle as SUB (Submitted) -> STDY (Study)
+# -> NEG (Negotiate) -> AA (Advance Approved) -> RISK (At Risk) -> FA (Final
+# Approved) -> IMPL (Implemented). Only IMPL means the equipment is actually
+# out of service: AA/FA are approved-but-not-yet-implemented states and
+# SUB/STDY/NEG/RISK are pre-approval workflow states, so none of them are
+# counted as active. 'ACTIVE' and 'IN_PROGRESS' are defensive aliases kept
+# for statuses this feed does not document.
+ACTIVE_OUTAGE_STATUSES: Final[frozenset[str]] = frozenset(
+    {"IMPL", "ACTIVE", "IN_PROGRESS"}
+)
+
 
 @dataclass(frozen=True, slots=True)
 class IESOTxOutage:
@@ -48,15 +63,27 @@ class IESOTxOutagesData:
         """Get outages affecting a specific zone."""
         return [o for o in self.outages if o.zone.upper() == zone.upper()]
 
+    def get_active_outages_by_zone(self, zone: str) -> list[IESOTxOutage]:
+        """Get outages that are active and affect a specific zone.
+
+        Filters through ACTIVE_OUTAGE_STATUSES, the same constant
+        get_active_outages() uses, so the outage count sensor's state and
+        its zone_outage_count attribute can never disagree.
+        """
+        return [
+            o
+            for o in self.get_outages_by_zone(zone)
+            if o.status in ACTIVE_OUTAGE_STATUSES
+        ]
+
     def get_active_outages(self) -> list[IESOTxOutage]:
         """Get outages that are currently active.
 
-        A transmission outage is considered active if it has status 'IMPL'
-        (implemented/in progress) per the IESO feed.
+        A transmission outage is considered active when its status is in
+        ACTIVE_OUTAGE_STATUSES (only 'IMPL' per the documented IESO
+        lifecycle; see the constant's comment for the evidence).
         """
-        return [
-            o for o in self.outages if o.status in ("IMPL", "ACTIVE", "IN_PROGRESS")
-        ]
+        return [o for o in self.outages if o.status in ACTIVE_OUTAGE_STATUSES]
 
 
 class IESOTxOutagesClient:
@@ -194,8 +221,30 @@ class IESOTxOutagesClient:
 
     def _derive_zone_from_equipment(self, equipment_name: str) -> str:
         """Derive IESO zone from equipment name using known station prefixes."""
-        # Map common station/area prefixes to IESO zones
+        # Map common station/area prefixes to IESO zones. Names without an
+        # unambiguous published geography (EMS device codes, MISO wave bookings,
+        # generic labels) honestly resolve to UNKNOWN - never guessed.
         known_prefixes = {
+            # Live-feed equipment names with unambiguous municipal geography,
+            # each pinned by tests/test_tx_outages.py EQUIPMENT_ZONE_PINS.
+            "ALLANBURG": "NIAGARA",
+            "BOWMANVILLE": "TORONTO",
+            "BRANTFORD": "SOUTHWEST",
+            "DOFASCO": "TORONTO",
+            "ELORA": "SOUTHWEST",
+            "ERINDALE": "TORONTO",
+            "ESSA": "ESSA",
+            "GALT": "SOUTHWEST",
+            "GERRARD": "TORONTO",
+            "KENORA": "NORTHWEST",
+            "MCMASTER": "TORONTO",
+            "MEADOWVALE": "TORONTO",
+            "NAPANEE": "EAST",
+            "REXDALE": "TORONTO",
+            "RUNNYMEDE": "TORONTO",
+            "U.S. STEEL NANTICOKE": "NIAGARA",
+            "WALLACEBURG": "SOUTHWEST",
+            "WEYERHAEUSER DRYDEN": "NORTHWEST",
             "BAIN": "EAST",
             "BLDG": "TORONTO",
             "BROOK": "EAST",

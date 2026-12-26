@@ -56,6 +56,28 @@ INTERFACE_ZONE_MAP: Final = {
     "KENORA": ("NORTHWEST",),
     "WAWA": ("NORTHEAST",),
     "MACKAY": ("NORTHEAST",),
+    # Northern hydro corridor: Fort Frances / Whitedog Falls (Winnipeg River)
+    # generation north of Dryden) sits in the NORTHWEST zone.
+    "FORT FRANCES": ("NORTHWEST",),
+    "WHITEDOG": ("NORTHWEST",),
+    # St. Lawrence / Madawaska eastern river corridor interfaces serve the
+    # EAST zone (Cornwall-Brockville-Renfrew side of the tie lines).
+    "ST. LAWRENCE WEST": ("EAST",),
+    "MADAWASKA": ("EAST",),
+    # Chatham and the Dobbin Creek station area (Sarnia-Lambton) are
+    # SOUTHWEST-zone load/export corridors.
+    "CHATHAM": ("SOUTHWEST",),
+    "DOBBIN": ("SOUTHWEST",),
+    # Mississagi / Sudbury transfers separate the NORTHEAST from the rest.
+    "MISSISSAGI": ("NORTHEAST",),
+    "SUDBURY": ("NORTHEAST",),
+    # Explicit Toronto-bounded flow interface.
+    "FLOW EAST TO TORONTO": ("TORONTO",),
+    # Virtual trading zonal limits are named after the zone they constrain.
+    "VIRTUAL TRADING ZONAL LIMIT - NORTHEAST": ("NORTHEAST",),
+    # Outaouais 230 kV ties and Chats Falls sit on the Ottawa River corridor.
+    "OUTAOUAIS": ("OTTAWA",),
+    "CHATS FALLS": ("OTTAWA",),
     # East-West Transfer East carries power into eastern load centres
     # including Toronto and Essa.
     "EAST-WEST TRANSFER EAST": ("EAST", "NORTHEAST", "TORONTO", "ESSA"),
@@ -65,7 +87,12 @@ INTERFACE_ZONE_MAP: Final = {
 
 
 def _map_interface_to_zones(name: str) -> tuple[str, ...]:
-    """Map an interface name to the zone(s) it affects."""
+    """Map an interface name to the zone(s) it affects.
+
+    Names without a published geographic keyword (device codes like P502X,
+    generic directions such as 'Flow South', or interties) honestly resolve
+    to UNKNOWN instead of being guessed.
+    """
     upper = name.upper()
     for key, zones in INTERFACE_ZONE_MAP.items():
         if key in upper:

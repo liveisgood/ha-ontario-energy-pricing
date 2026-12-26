@@ -247,7 +247,12 @@ class IESOPredispatchClient:
         assert created_at_elem is not None and created_at_elem.text
         assert delivery_date_elem is not None and delivery_date_elem.text
 
-        created_at = datetime.fromisoformat(created_at_elem.text)
+        try:
+            created_at = datetime.fromisoformat(created_at_elem.text)
+        except ValueError as err:
+            raise IESOPredispatchError(
+                f"Invalid CreatedAt in {feed_name} report: {err}"
+            ) from err
         delivery_date = delivery_date_elem.text.strip()
 
         hours: list[IESOForecastHour] = []
@@ -295,6 +300,14 @@ class IESOPredispatchClient:
                 continue
 
         hours.sort(key=lambda h: h.hour)
+
+        # A well-formed header with zero usable rows means a truncated or
+        # malformed payload: surface it as unavailable instead of parsing
+        # into an empty forecast whose aggregates would read as fake zeros.
+        if not hours:
+            raise IESOPredispatchError(
+                f"{feed_name} feed contains no usable hourly prices"
+            )
 
         LOGGER.debug(
             "Parsed IESO %s: date=%s, hours=%d",

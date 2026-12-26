@@ -10,7 +10,7 @@ from typing import Final
 import aiohttp
 
 from .const import IESO_LMP_NAMESPACE
-from .exceptions import IESOPredispatchError
+from .exceptions import IESOPredispatchError, OntarioEnergyPricingError
 from .ieso_http import describe_error, fetch_text
 
 IESO_GEN_OUTPUT_URL: Final = "https://reports-public.ieso.ca/public/GenOutputbyFuelHourly/PUB_GenOutputbyFuelHourly.xml"
@@ -198,9 +198,23 @@ class IESOGenOutputClient:
                     output_elem = energy_elem.find("ns:Output", ns)
                     quality_elem = energy_elem.find("ns:OutputQuality", ns)
 
+                    # A FuelTotal without usable <Output> text is a malformed
+                    # row: skip it instead of crashing the whole feed with an
+                    # AttributeError or inventing a 0 MW generation entry.
+                    if (
+                        output_elem is None
+                        or not output_elem.text
+                        or not output_elem.text.strip()
+                    ):
+                        continue
+
                     try:
-                        mw = float(output_elem.text) if output_elem.text else 0.0
-                        quality = int(quality_elem.text) if quality_elem.text else 0
+                        mw = float(output_elem.text)
+                        quality = (
+                            int(quality_elem.text)
+                            if quality_elem is not None and quality_elem.text
+                            else 0
+                        )
                     except (ValueError, TypeError):
                         continue
 
@@ -216,6 +230,10 @@ class IESOGenOutputClient:
             raise IESOPredispatchError(
                 f"Failed to parse gen output XML: {err}"
             ) from err
+        except OntarioEnergyPricingError:
+            # Internal typed failures must stay typed; never re-wrap them
+            # behind the generic "Unexpected error" message.
+            raise
         except Exception as err:
             raise IESOPredispatchError(
                 f"Unexpected error parsing gen output: {err}"

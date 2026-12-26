@@ -43,16 +43,16 @@ class IESOHourlyShadowPrice:
         """Get shadow price for a specific 5-min interval."""
         return self.intervals.get(interval)
 
-    def max_price(self) -> float:
-        """Maximum shadow price in the hour."""
+    def max_price(self) -> float | None:
+        """Maximum shadow price in the hour; None when no data."""
         if not self.intervals:
-            return 0.0
+            return None
         return max(self.intervals.values())
 
-    def avg_price(self) -> float:
-        """Average shadow price in the hour."""
+    def avg_price(self) -> float | None:
+        """Average shadow price in the hour; None when no data."""
         if not self.intervals:
-            return 0.0
+            return None
         return sum(self.intervals.values()) / len(self.intervals)
 
 
@@ -80,14 +80,23 @@ class IESOShadowPricesData:
         """Get shadow prices for a specific constraint."""
         return self.constraints.get(constraint_name)
 
-    def get_max_shadow_price(self, hour: int) -> float:
-        """Get maximum shadow price across all constraints for a specific hour."""
-        max_price = 0.0
+    def get_max_shadow_price(self, hour: int) -> float | None:
+        """Max shadow price across all constraints for a specific hour.
+
+        Returns None when no constraint reports prices for *hour* -- missing
+        data must never surface as a plausible 0.
+        """
+        best: float | None = None
         for constraint in self.constraints.values():
             hour_data = constraint.get_hour(hour)
-            if hour_data:
-                max_price = max(max_price, hour_data.max_price())
-        return max_price
+            if hour_data is None:
+                continue
+            candidate = hour_data.max_price()
+            if candidate is None:
+                continue
+            if best is None or candidate > best:
+                best = candidate
+        return best
 
 
 class IESOShadowPricesClient:
@@ -189,21 +198,39 @@ class IESOShadowPricesClient:
                     if price_elem is None or price_elem.text is None:
                         continue
 
+                    # A blank/whitespace-only ShadowPrice is missing data,
+                    # not 0.0: skip the interval instead of fabricating a value.
+                    price_text = price_elem.text
+                    if price_text is None or not price_text.strip():
+                        continue
+
                     try:
                         interval = int(interval_elem.text)
-                        price = float(price_elem.text) if price_elem.text else 0.0
+                        price = float(price_text)
                     except (ValueError, TypeError):
                         continue
 
                     if 1 <= interval <= 12:
                         hour_data.intervals[interval] = price
 
+        try:
+            created_at = datetime.fromisoformat(created_at_elem.text)
+        except ValueError as err:
+            raise IESOPredispatchError(
+                f"Invalid CreatedAt in shadow-price XML: {err}"
+            ) from err
+
+        # A well-formed header with zero parseable constraint blocks means a
+        # truncated payload: treat it as unavailable instead of returning empty
+        # data that consumers would read as "no congestion".
+        if not constraints:
+            raise IESOPredispatchError(
+                "Real-Time Constraints Shadow Prices payload "
+                "contains no constraint price data"
+            )
+
         return IESOShadowPricesData(
-            delivery_date=delivery_date_elem.text.strip()
-            if delivery_date_elem is not None and delivery_date_elem.text
-            else "",
-            created_at=datetime.fromisoformat(created_at_elem.text)
-            if created_at_elem is not None and created_at_elem.text
-            else datetime.now(),
+            delivery_date=delivery_date_elem.text.strip(),
+            created_at=created_at,
             constraints=constraints,
         )
