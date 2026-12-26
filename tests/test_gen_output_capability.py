@@ -2,8 +2,7 @@
 
 The GenOutputCapability feed publishes the current day's completed delivery
 hours and is rewritten roughly hourly. Delivery hour H covers wall-clock
-[H-1, H) Eastern -- the same convention as the GenOutputbyFuelHourly history
-feed parsed by ieso_gen_output.py.
+[H-1, H) Eastern.
 
 Fixture payloads exercise multi-generator/multi-fuel aggregation, missing or
 invalid EnergyMW rows that must be skipped without fabricating zeros, unknown

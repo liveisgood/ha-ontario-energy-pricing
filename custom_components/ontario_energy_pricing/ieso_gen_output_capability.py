@@ -6,8 +6,7 @@ COMPLETED delivery hours. Each publication holds about 190 <Generator> rows
 with per-hour <EnergyMW> actual output and, optionally, <Capabilities>
 available-capacity rows.
 
-Delivery hour H covers wall-clock [H-1, H) Eastern -- the same convention as
-the GenOutputbyFuelHourly history feed parsed by ieso_gen_output.py.
+Delivery hour H covers wall-clock [H-1, H) Eastern.
 
 Design choices (deliberate, tested in tests/test_gen_output_capability.py):
 
