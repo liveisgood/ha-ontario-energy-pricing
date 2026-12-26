@@ -11,5 +11,5 @@
 	"loggers": ["custom_components.ontario_energy_pricing"],
 	"requirements": [],
 	"single_config_entry": true,
-	"version": "1.0.0"
+	"version": "0.5.0"
 }
