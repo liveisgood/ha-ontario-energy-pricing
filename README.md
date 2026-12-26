@@ -233,6 +233,152 @@ Sensor display names use translations, but binary sensor names are literal Engli
 - IESO can change report formats or URLs. A feed change can break parsing until the integration is updated.
 - Binary sensor names are kept in English for entity-ID compatibility.
 
+## Visualizing the data with ECharts Card
+
+The sensors in this integration are plain Home Assistant sensors, so they drop straight into
+[ECharts Card](https://github.com/maciejparol/ha-echarts-card), a HACS frontend plugin that renders
+[Apache ECharts](https://echarts.apache.org/) charts on your dashboards. Two examples from a live
+dashboard show what that looks like with Ontario data.
+
+![Ontario generation mix sankey](docs/images/sankey.png)
+
+![Ontario electricity prices column chart](docs/images/price.png)
+
+### Generation mix sankey
+
+Each per-fuel generation sensor (`sensor.<fuel>_generation`, in MW) becomes one source flowing into a
+single grid node. The card sizes every link by the live MW value, so at a glance you see how much of
+the grid nuclear, hydro, wind, gas, biofuel, and solar are carrying right now.
+
+```yaml
+type: custom:echarts-card
+title: Ontario generation mix (MW)
+chart_type: sankey
+graph_span: 24h
+min_flow: 1
+series:
+  - entity: sensor.nuclear_generation
+    source: Nuclear
+    name: Ontario Grid
+    color: "#8e44ad"
+  - entity: sensor.hydro_generation
+    source: Hydro
+    name: Ontario Grid
+    color: "#2980b9"
+  - entity: sensor.wind_generation
+    source: Wind
+    name: Ontario Grid
+    color: "#16a085"
+  - entity: sensor.gas_generation
+    source: Gas
+    name: Ontario Grid
+    color: "#7f8c8d"
+  - entity: sensor.biofuel_generation
+    source: Biofuel
+    name: Ontario Grid
+    color: "#27ae60"
+  - entity: sensor.other_generation
+    source: Other
+    name: Ontario Grid
+    color: "#d35400"
+  - entity: sensor.solar_generation
+    source: Solar
+    name: Ontario Grid
+    color: "#f39c12"
+```
+
+`source` labels the left node, `name` the right node, and `color` tints each stream. `min_flow: 1`
+hides links thinner than 1 MW so small fuels do not clutter the diagram.
+
+### Electricity price columns
+
+The price chart merges today's and tomorrow's forecasts through the card's `data_generator`, and
+backfills hours that have already elapsed with the actual LMP from `sensor.current_lmp` history, so
+the left half of the chart is what really happened and the right half is what the market expects.
+Bars are colored by price thresholds (green under 20, amber to 30, red above 30 $/MWh) and a dashed
+`now` marker shows where the current hour sits. The generator below is the exact one running on the
+dashboard in the screenshot:
+
+```yaml
+type: custom:echarts-card
+title: Ontario electricity prices ($/MWh)
+graph_span: 24h
+span:
+  start: day
+header:
+  show: true
+  show_states: false
+  standard_format: true
+series:
+  - data_generator: >
+      const pts = [];
+      const seen = new Set();
+      const now = new Date();
+      const norm = (entry) => {
+        if (Array.isArray(entry)) {
+          const d = entry.find((x) => typeof x === 'string' && /\d{4}-\d{2}-\d{2}T/.test(x));
+          const s = entry.find((x) => typeof x === 'string' && !/\d{4}-\d{2}-\d{2}T/.test(x));
+          return { st: s, lc: d };
+        }
+        return { st: entry.state, lc: entry.last_changed ?? entry.last_updated };
+      };
+      try {
+        const mid = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).toISOString();
+        const hist = await hass.callApi('GET', 'history/period/' + mid + '?filter_entity_id=sensor.current_lmp');
+        const sums = {};
+        for (const group of hist ?? []) {
+          for (const raw of group ?? []) {
+            const pair = norm(raw);
+            const v = parseFloat(pair.st);
+            if (!isFinite(v) || !pair.lc) continue;
+            const d = new Date(pair.lc);
+            const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0') + '-' + d.getHours();
+            if (!sums[key]) sums[key] = [0, 0];
+            sums[key][0] += v;
+            sums[key][1] += 1;
+          }
+        }
+        for (const key of Object.keys(sums)) {
+          const hour = Number(key.slice(-2));
+          const date = key.slice(0, 10);
+          const parts = date.split('-').map(Number);
+          const hourEnd = new Date(parts[0], parts[1] - 1, parts[2], hour + 1, 0, 0, 0).getTime();
+          if (hourEnd > now.getTime()) continue;
+          const avg = sums[key][0] / sums[key][1] * 10;
+          const ts = new Date(parts[0], parts[1] - 1, parts[2], hour, 0, 0, 0).getTime();
+          pts.push([ts, Math.round(avg * 100) / 100]);
+          seen.add(date + '-' + (hour + 1));
+        }
+      } catch (e) { /* history unavailable: fall back to forecast only */ }
+      for (const id of ['sensor.forecast_today', 'sensor.forecast_tomorrow']) {
+        const s = hass.states[id];
+        if (!s) continue;
+        const date = s.attributes && s.attributes.delivery_date;
+        const list = (s.attributes && s.attributes.hourly_prices) || [];
+        if (!date) continue;
+        const parts = date.split('-').map(Number);
+        for (const item of list) {
+          const key = date + '-' + item.hour;
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const start = new Date(parts[0], parts[1] - 1, parts[2], item.hour - 1, 0, 0, 0).getTime();
+          pts.push([start, item.price_mwh]);
+        }
+      }
+      pts.sort((a, b) => a[0] - b[0]);
+      return pts;
+```
+
+Two details make this work with the integration's sensors: the LMP history is in ¢/kWh while the
+forecast `hourly_prices` attribute is in $/MWh, so actuals are multiplied by 10 to share one axis;
+and the `hourly_prices` objects carry delivery hour 1-24, where hour H covers the clock slot
+[H-1, H), which is why every timestamp in the generator subtracts one hour. Elapsed hours win over
+the forecast through the `seen` set, so past bars are actuals and future bars are forecasts.
+
+Install ECharts Card from HACS (front-end category), then paste either block into a manual dashboard
+card. The full option reference, including every other chart type the plugin supports, lives in the
+[card's README](https://github.com/maciejparol/ha-echarts-card).
+
 ## Removal
 
 1. Go to **Settings > Devices & services**, open **Ontario Energy Pricing**, and delete the integration.
